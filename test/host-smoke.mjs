@@ -330,6 +330,21 @@ check(
 check('注入 overlay 脚本', first.taps.length === 1);
 const html = first.taps[0]('<html><head></head><body></body></html>');
 check('注入标签指向固定路径', html.includes('<script defer src="/dsh-grid-ui/overlay.js"></script>'), html.slice(-80));
+check('tapIndex 幂等：已注入过的 HTML 不再重复塞', first.taps[0](html) === html);
+
+// ---- DSH NEXT：结构化注入表（桌面窗口加载的是 dsh-app://app/ 下的静态 index，
+//      tapIndex 在那条链路上不会被调用，必须靠 webserver/index-inject 推一堆行）----
+const table = [];
+first.emit('webserver/index-inject', table, { principal: { owner: true } });
+check('结构化注入：推了一行', table.length === 1, JSON.stringify(table));
+check(
+  '结构化注入：是 script-src 且指向上面的固定路径',
+  table[0] && table[0].kind === 'script-src' && table[0].src === `${basePath}/overlay.js`,
+  JSON.stringify(table[0])
+);
+check('结构化注入：放在 head', table[0] && table[0].placement === 'head', table[0] && table[0].placement);
+first.emit('webserver/index-inject', table, { principal: { owner: true } });
+check('结构化注入幂等：重复触发不会推第二行', table.length === 1, String(table.length));
 
 console.log('[2] GET state');
 const stateRes = await call(first.routes.get(`${basePath}/state`), 'GET', `${basePath}/state?sessionId=sess-host-smoke`);

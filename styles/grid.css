@@ -39,7 +39,9 @@
 /* ---- 悬浮球：永远显示、永远置顶 ---------------------------------------- */
 .dshgu-ball {
   position: fixed;
-  top: 14px;
+  /* DSH NEXT 用无边框窗口 + titleBarOverlay（高 40px），右上角被 ─ □ ✕ 占着，
+     所以默认位置往下挪一点，别和窗口控制按钮叠在一起 */
+  top: 52px;
   right: 18px;
   width: 44px;
   height: 44px;

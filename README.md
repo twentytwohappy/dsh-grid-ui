@@ -7,7 +7,7 @@
 
 让 DSH 的界面变成一块可以任意捏的液态画布：AI 通过工具在 **200 × 200 逻辑网格**上开窗、翻页、弹面板，窗口里可以是任意 HTML，也可以直接嵌一个网址；页面里的 JS 又能反过来驱动 DSH——切模型、调思考强度、改权限、发消息（还能带截图当附件）。
 
-- 当前版本：**0.7.7**
+- 当前版本：**0.7.8**
 - 形态：**Host 半插件 + 注入式浏览器 overlay**（不需要 Client 插件包，不需要重启应用即可刷新 overlay）
 - 依赖服务：`webServer`、`tools`
 - 运行环境：DSH Desktop 推荐（截图 / cookie 共享需要 Electron 主进程，见第 7 节）
@@ -108,7 +108,9 @@ dsh plugin --profile desktop add link:C:\path\to\dsh-grid-ui
 #### 装完必做
 
 1. **重启 DSH Desktop** —— `host/` 是 ESM 模块，热重载不会重新导入，必须整个应用重开
-2. **刷新页面**（F5 / Ctrl+R）—— overlay 是通过 `webServer.tapIndex` 注入首页 HTML 的，只在新一次渲染时生效
+2. **刷新页面**（F5 / Ctrl+R）—— overlay 靠首页注入加载，只在新一次渲染时生效
+
+> 注入走两条通道：老版本 DSH 由 `webServer.tapIndex` 往 HTTP 首页 HTML 里塞 `<script>`；DSH NEXT 的桌面窗口加载的是 `dsh-app://app/` 下的打包静态 index，`tapIndex` 不会被调用，因此同时订阅了官方的 `webserver/index-inject` 事件，推一行 `script-src`（见 v0.7.8 变更记录）。
 
 > 只想改 `client/` 或 `styles/` 的话，不用重启应用，F5 就够。
 
@@ -638,6 +640,12 @@ dsh-grid-ui/
 ---
 
 ## 17. 变更记录
+
+### v0.7.8
+
+- **修好「升级 DSH NEXT 之后悬浮球不见了」**：新版桌面把主窗口从 `http://127.0.0.1:<port>/` 换成了自定义协议 `dsh-app://app/`，那份 `index.html` 是打包在 `app.asar` 里的**静态文件**，不经过 `webServer.tapIndex`，所以插件虽然激活正常、路由也都 200，overlay 脚本却从来没被插进页面。现在除了 `tapIndex` 还会订阅官方的结构化注入事件 `webserver/index-inject`，推一行 `{ kind: 'script-src', placement: 'head', src: '/dsh-grid-ui/overlay.js' }`——桌面端会把这张注入表随 boot payload 送进页面，两条通道互不冲突（`tapIndex` 那条带幂等判断）。
+- **自检横幅**：overlay 启动时会在左上角显示 1 条 12 秒的小横条（`overlay 已注入 · 视口 …` → `已就绪 · 窗口 N 个 · 共 M 页 · 球在 x,y`），初始化抛异常则显示红底 `初始化失败：<堆栈>`。以后「看不到球」时先看这条横幅就知道卡在哪一层。
+- **悬浮球兜底**：启动 3 秒后检查球是否在视口内，若在视口外（分辨率/缩放变化导致定位数据失效）自动挪回左下角。
 
 ### v0.7.7
 

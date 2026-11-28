@@ -1695,7 +1695,70 @@
   // 启动
   // ==========================================================================
 
+  // ==========================================================================
+  // 自检横幅：只在启动的几秒内出现，用来确认 overlay 到底有没有在页面里跑
+  // （v0.7.8 加入；找不到悬浮球时它能直接告诉你注入状态与失败原因）
+  // ==========================================================================
+
+  function diag(text, isError, ttl) {
+    try {
+      var node = document.getElementById('dshgu-diag');
+      if (!node) {
+        node = document.createElement('div');
+        node.id = 'dshgu-diag';
+        node.style.cssText =
+          'position:fixed;left:12px;top:12px;z-index:2147483001;max-width:70vw;' +
+          'padding:10px 14px;border-radius:10px;font:12px/1.5 ui-monospace,Consolas,monospace;' +
+          'white-space:pre-wrap;word-break:break-word;pointer-events:none;' +
+          'box-shadow:0 8px 24px rgba(0,0,0,.28);transition:opacity .4s ease';
+        document.documentElement.appendChild(node);
+      }
+      node.style.background = isError ? '#b3261e' : '#111113';
+      node.style.color = isError ? '#fff' : '#e8e8ea';
+      node.style.opacity = '1';
+      node.textContent = 'dsh-grid-ui · ' + text;
+      if (node.__timer) window.clearTimeout(node.__timer);
+      node.__timer = window.setTimeout(function () {
+        node.style.opacity = '0';
+        window.setTimeout(function () {
+          if (node.parentNode) node.remove();
+        }, 500);
+      }, ttl || 3000);
+    } catch (error) {
+      /* 自检本身失败不影响主流程 */
+    }
+  }
+
+  /** 兜底：3 秒后如果球跑出视口（位置数据错乱 / 缩放变化），拽回左下角 */
+  function ensureBallVisible() {
+    try {
+      if (!ballEl || !ballEl.isConnected) return;
+      var rect = ballEl.getBoundingClientRect();
+      var out =
+        rect.width === 0 ||
+        rect.height === 0 ||
+        rect.right < 8 ||
+        rect.bottom < 8 ||
+        rect.left > window.innerWidth - 8 ||
+        rect.top > window.innerHeight - 8;
+      if (!out) return;
+      placeBall(BALL_MARGIN, Math.max(BALL_MARGIN, window.innerHeight - 120));
+    } catch (error) {
+      /* ignore */
+    }
+  }
+
   async function boot() {
+    diag('overlay 已注入 · 视口 ' + window.innerWidth + '×' + window.innerHeight + ' · DPR ' + (window.devicePixelRatio || 1), false, 12000);
+    try {
+      await bootInner();
+    } catch (error) {
+      diag('初始化失败：' + (error && error.stack ? error.stack : String(error)), true, 20000);
+      console.error('[dsh-grid-ui] 初始化失败', error);
+    }
+  }
+
+  async function bootInner() {
     var ok = await loadAssets(0);
     if (!ok) return;
     injectCss();
@@ -1735,6 +1798,24 @@
         window.__DSH_GRID_UI__ = undefined;
       }
     };
+
+    window.setTimeout(ensureBallVisible, 3000);
+    var rect = ballEl ? ballEl.getBoundingClientRect() : null;
+    diag(
+      '已就绪 · 窗口 ' + ui.windows.size + ' 个 · 共 ' + pageCountSafe() + ' 页 · 球在 ' +
+        (rect ? Math.round(rect.left) + ',' + Math.round(rect.top) : '未创建'),
+      false,
+      12000
+    );
+  }
+
+  /** 页数：拿不到就返回 1，只用于自检文案 */
+  function pageCountSafe() {
+    try {
+      return pageCount();
+    } catch (error) {
+      return 1;
+    }
   }
 
   if (document.readyState === 'loading') {

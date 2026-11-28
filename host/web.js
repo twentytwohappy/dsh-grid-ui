@@ -58,6 +58,9 @@ const assetCache = new Map();
 
 /** 本进程是否已经挂过路由（模块被缓存，apply 重跑时会命中） */
 let mounted = false;
+
+/** 结构化首页注入（webserver/index-inject）的退订函数：HMR 重挂时要先退旧的 */
+let injectorOff = null;
 /** 当前存活的 ctx / runtime：已注册的 handler 始终读取这里，避免闭包抓住被释放的旧实例 */
 let live = null;
 
@@ -522,5 +525,26 @@ export function registerWeb(ctx, runtime) {
   );
 
   // ---- 首页注入 ----------------------------------------------------------
+  // 1) 传统通道：HTTP 首页被渲染时往 HTML 里塞 <script>（老版桌面 / 浏览器访问）
   keep(() => webServer.tapIndex((html) => injectOverlayScript(html)));
+
+  // 2) 结构化注入表：DSH NEXT 的桌面窗口加载的是 dsh-app://app/ 下的**静态** index，
+  //    tapIndex 在那条链路上根本不会被调用（桌面端把注入表随 boot payload 送给页面）。
+  //    所以必须订阅 webserver/index-inject 推一行 script-src，否则桌面窗口里永远没有 overlay。
+  //    （tapIndex 那边有幂等判断，两条都挂不会注入两次。）
+  keep(() => {
+    if (typeof ctx.on !== 'function') return;
+    if (typeof injectorOff === 'function') injectorOff();
+    injectorOff = ctx.on('webserver/index-inject', (table) => {
+      try {
+        if (!Array.isArray(table)) return;
+        const src = `${BASE_PATH}/overlay.js`;
+        const exists = table.some((row) => row && row.kind === 'script-src' && row.src === src);
+        if (exists) return;
+        table.push({ kind: 'script-src', placement: 'head', src });
+      } catch (error) {
+        /* 注入失败不影响路由层 */
+      }
+    });
+  });
 }
