@@ -737,6 +737,24 @@ try {
 }
 check('非游标错误原样抛出', /boom/.test(cursorlessError), cursorlessError);
 
+// DSH NEXT 换了措辞：`session history cut N exceeds M`
+pageSeqs.length = 0;
+const cutController = {
+  page: async (request) => {
+    pageSeqs.push(request.throughSeq);
+    if (request.throughSeq > 13099) {
+      throw new Error(`gateway/bad-request: session history cut ${request.throughSeq} exceeds 13099`);
+    }
+    return { records: [{ event: { type: 'assistant/message', seq: request.throughSeq } }], hasMore: false };
+  }
+};
+const cutResult = await readHistoryPage(cutController, 'sess-x', 13100, 50);
+check(
+  'DSH NEXT 的 history cut 措辞也能兜底',
+  cutResult.records.length === 1 && pageSeqs[0] === 13100 && pageSeqs[1] === 13099,
+  JSON.stringify(pageSeqs)
+);
+
 // ==========================================================================
 // [10] 网址窗口 + 网络请求代理
 // ==========================================================================

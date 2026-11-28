@@ -143,12 +143,34 @@ export async function readHistoryPage(controller, sessionId, headSeq, maxMessage
     return await request(head);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const match = /past cursor (-?\d+)/.exec(message);
-    if (!match) throw error;
-    const cursor = Number(match[1]);
-    if (!Number.isFinite(cursor) || cursor < 0) throw error;
+    const cursor = cursorFromHistoryError(message);
+    if (cursor < 0) throw error;
     return await request(cursor);
   }
+}
+
+/**
+ * 从「读历史越界」的错误里取出真实的持久化光标。
+ *
+ * 两种措辞都要认，因为 DSH 各版本不一样：
+ *   - `session page through seq 6542 is past cursor 6541`（dsh-api-session-controller）
+ *   - `session history cut 13100 exceeds 13099`（DSH NEXT 的 gateway history 路径）
+ * @param {string} message
+ * @returns {number} 真实光标；认不出来返回 -1
+ */
+export function cursorFromHistoryError(message) {
+  if (typeof message !== 'string') return -1;
+  const past = /past cursor (-?\d+)/.exec(message);
+  if (past) {
+    const value = Number(past[1]);
+    return Number.isFinite(value) && value >= 0 ? value : -1;
+  }
+  const cut = /history cut -?\d+ exceeds (-?\d+)/.exec(message);
+  if (cut) {
+    const value = Number(cut[1]);
+    return Number.isFinite(value) && value >= 0 ? value : -1;
+  }
+  return -1;
 }
 
 function requireSessionId(sessionId) {

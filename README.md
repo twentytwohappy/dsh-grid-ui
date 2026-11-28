@@ -7,7 +7,7 @@
 
 让 DSH 的界面变成一块可以任意捏的液态画布：AI 通过工具在 **200 × 200 逻辑网格**上开窗、翻页、弹面板，窗口里可以是任意 HTML，也可以直接嵌一个网址；页面里的 JS 又能反过来驱动 DSH——切模型、调思考强度、改权限、发消息（还能带截图当附件）。
 
-- 当前版本：**0.7.8**
+- 当前版本：**0.7.9**
 - 形态：**Host 半插件 + 注入式浏览器 overlay**（不需要 Client 插件包，不需要重启应用即可刷新 overlay）
 - 依赖服务：`webServer`、`tools`
 - 运行环境：DSH Desktop 推荐（截图 / cookie 共享需要 Electron 主进程，见第 7 节）
@@ -640,6 +640,11 @@ dsh-grid-ui/
 ---
 
 ## 17. 变更记录
+
+### v0.7.9
+
+- **修掉底部飘出来的 `session history cut N exceeds M` 报错**：`dsh.readHistory()` 的游标兜底只认老措辞 `session page through seq N is past cursor M`，DSH NEXT 把 gateway 层的措辞换成了 `session history cut 13100 exceeds 13099`，于是「读越界 → 用真实光标重读」的兜底失效，错误直接冒到页面上。现在两种措辞都解析（`cursorFromHistoryError()`），并在 host-smoke 里各锁一条用例。
+- 根因还是那个老问题：`SessionHandle.seq` 会领先于已落盘的日志（刚 append 还没写完的那一条），所以按 `handle.seq` 读一次、被拒后再按错误里给的真实光标读一次。
 
 ### v0.7.8
 
