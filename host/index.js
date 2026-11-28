@@ -28,7 +28,15 @@ import { CookieJar, attachSessionCookies } from './cookies.js';
 import { electronApi, installWindowOpenRedirector, mainSession } from './electron.js';
 import { createFeed } from './feed.js';
 import { SecurityGuard, normalizeMode } from './security.js';
-import { PAGES_RECORD_KEY, openWindowDomain, pagesToRecord, restoreInto, toRecord } from './store.js';
+import {
+  PAGES_RECORD_KEY,
+  SETTINGS_RECORD_KEY,
+  openWindowDomain,
+  pagesToRecord,
+  restoreInto,
+  settingsToRecord,
+  toRecord
+} from './store.js';
 import { registerTools } from './tools.js';
 import { BASE_PATH, registerWeb } from './web.js';
 import { MAX_PAGES, MAX_WINDOWS_PER_PAGE, WindowRegistry } from './windows.js';
@@ -128,7 +136,7 @@ export function apply(ctx, config) {
 
   // 0) 持久化：把窗口表接到 DSH 的领域存储上，并把上次的窗口装回内存。
   //    失败（profile 没装 storageDomain、介质损坏等）只降级为纯内存模式，不影响其它功能。
-  attachPersistence(ctx, registry);
+  attachPersistence(ctx, registry, runtime);
 
   // 1) HTTP 接口 + 首页脚本注入（同进程内只挂载一次）
   registerWeb(ctx, runtime);
@@ -318,7 +326,7 @@ function attachCookieBridge(ctx, runtime) {
  * @param {import('@deepseek-ai/cordis').Context} ctx
  * @param {WindowRegistry} registry
  */
-function attachPersistence(ctx, registry) {
+function attachPersistence(ctx, registry, runtime) {
   openWindowDomain(ctx)
     .then(async (tables) => {
       const { loaded, skipped, pages } = restoreInto(tables, registry);
@@ -328,6 +336,29 @@ function attachPersistence(ctx, registry) {
         remove: (id) => tables.windows.delete(id),
         putPages: (list) => tables.pages.put(PAGES_RECORD_KEY, pagesToRecord(list.map((p) => p.name)))
       });
+
+      // 插件设置：磁盘上的档位优先于 Config（用户在画布里改过就以画布为准）
+      if (runtime.security && tables.settings) {
+        let stored = null;
+        try {
+          stored = tables.settings.get(SETTINGS_RECORD_KEY);
+        } catch (error) {
+          stored = null;
+        }
+        if (stored && stored.securityMode) {
+          runtime.security.setMode(normalizeMode(stored.securityMode));
+        }
+        runtime.persistSecurityMode = (mode) => {
+          try {
+            return Promise.resolve(
+              tables.settings.put(SETTINGS_RECORD_KEY, settingsToRecord(normalizeMode(mode)))
+            );
+          } catch (error) {
+            return Promise.resolve();
+          }
+        };
+      }
+
       const skippedText = skipped > 0 ? `，跳过 ${skipped} 条无法恢复的记录` : '';
       logInfo(
         ctx,

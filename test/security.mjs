@@ -171,6 +171,32 @@ const rejected = await handleAction(stubCtx, rejectRuntime, {
 check('拒绝后返回 ok 且 approved=false', rejected.ok === true && rejected.approved === false);
 check('拒绝后挂起列表清空', rejectRuntime.security.list().length === 0);
 
+console.log('\n[8] set_security_mode 档位切换与落盘');
+const switchRuntime = runtimeFor('off');
+const savedModes = [];
+switchRuntime.persistSecurityMode = (mode) => {
+  savedModes.push(mode);
+  return Promise.resolve();
+};
+const switched = await handleAction(stubCtx, switchRuntime, {
+  action: 'set_security_mode',
+  sessionId: 'sess-test',
+  payload: { mode: '开启' }
+});
+check('中文档位写进 guard', switchRuntime.security.mode === 'on');
+check('返回值带回档位与新 state', switched.ok === true && switched.mode === 'on' &&
+  switched.state.security.mode === 'on');
+check('落盘回调收到归一后的英文 key', savedModes.length === 1 && savedModes[0] === 'on');
+check('state 里带三档与中文名', Array.isArray(switched.state.security.modes) &&
+  switched.state.security.labels.on === '开启');
+
+const backToOff = await handleAction(stubCtx, switchRuntime, {
+  action: 'set_security_mode',
+  sessionId: 'sess-test',
+  payload: { mode: '随便什么' }
+});
+check('未知档位收敛为 off', backToOff.mode === 'off' && switchRuntime.security.mode === 'off');
+
 console.log('');
 if (failures === 0) {
   console.log('全部通过 ✅');

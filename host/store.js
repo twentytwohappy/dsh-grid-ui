@@ -42,6 +42,9 @@ const DOMAIN_VERSION = 1;
 /** pages 表里唯一那条记录的主键 */
 export const PAGES_RECORD_KEY = 'order';
 
+/** settings 表里唯一那条记录的主键 */
+export const SETTINGS_RECORD_KEY = 'plugin';
+
 /**
  * 取依赖：优先用外部注入（自测），否则正常 import。
  * @param {string} spec
@@ -103,12 +106,24 @@ export function buildDomainSpec(z, domainModule) {
     updatedAt: z.string()
   });
 
+  /**
+   * 插件设置：单条记录（v0.8.1）。
+   * 目前只存「安全审批」档位。放在这里而不是只放插件配置里，是因为
+   * DSH NEXT 的「插件」页只渲染 bundle 的元信息，第三方 bundle 的 Config
+   * 表单根本没有入口 —— 档位得由画布自己提供 UI，那它就得自己能落盘。
+   */
+  const settingsRecord = z.object({
+    securityMode: z.string().default('off'),
+    updatedAt: z.string()
+  });
+
   return defineDomain({
     name: DOMAIN_NAME,
     version: DOMAIN_VERSION,
     tables: {
       windows: domainTable(windowRecord),
-      pages: domainTable(pagesRecord)
+      pages: domainTable(pagesRecord),
+      settings: domainTable(settingsRecord)
     }
   });
 }
@@ -158,7 +173,7 @@ export function openWindowDomain(ctx) {
     // 领域句柄按进程缓存（热重载复用）。注意它**不能**挂进 ctx.effect：
     // cordis 重跑 apply() 时旧 fiber 会释放资源，若把 close() 挂上去，重载后
     // 句柄就被关掉，下一次 put 会以 `closed` 失败。进程退出时句柄自然消失。
-    return { windows: domain.table('windows'), pages: domain.table('pages') };
+    return { windows: domain.table('windows'), pages: domain.table('pages'), settings: domain.table('settings') };
   })();
 
   opening = { facility, promise };
@@ -202,6 +217,11 @@ export function toRecord(win) {
 /** 把页列表转成可存盘记录 */
 export function pagesToRecord(names) {
   return { names: names.slice(), updatedAt: new Date().toISOString() };
+}
+
+/** 把设置转成可存盘记录 */
+export function settingsToRecord(securityMode) {
+  return { securityMode: String(securityMode || 'off'), updatedAt: new Date().toISOString() };
 }
 
 /**

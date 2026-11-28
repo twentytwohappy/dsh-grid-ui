@@ -24,7 +24,7 @@
  */
 
 import { captureRegion } from './electron.js';
-import { GUARDED_ACTIONS, describeAction } from './security.js';
+import { GUARDED_ACTIONS, SECURITY_MODE_LABELS, SECURITY_MODES, describeAction, normalizeMode } from './security.js';
 
 /** reasoning effort 的基础约束（真实可用值来自模型的 efforts 目录） */
 const EFFORT_PATTERN = /^[A-Za-z0-9_.-]{1,32}$/;
@@ -321,7 +321,12 @@ export async function buildState(ctx, runtime, sessionId) {
     openPanel: cache.panel ? { id: cache.panel.id, at: cache.panel.at } : null,
     // 安全审批（v0.8.0）：按用户选的档位决定这类改动是否要先问人
     security: runtime.security
-      ? { mode: runtime.security.mode, pending: runtime.security.list() }
+      ? {
+          mode: runtime.security.mode,
+          pending: runtime.security.list(),
+          modes: SECURITY_MODES.slice(),
+          labels: { ...SECURITY_MODE_LABELS }
+        }
       : null,
     // 供 AI 生成的页面做能力探测：v0.4 起覆盖「会话 / 模型 / 权限 / 消息 / 画布 / 面板」
     capabilities: [
@@ -547,6 +552,20 @@ async function dispatchAction(ctx, runtime, body) {
       }
       runtime.config.mode = mode;
       return { ok: true, mode, persisted: false };
+    }
+
+    case 'set_security_mode': {
+      const guard = runtime.security;
+      if (!guard) throw new ActionError('当前没有启用安全审批', 'grid-ui/no-security');
+      const mode = normalizeMode(payload.mode);
+      if (!SECURITY_MODES.includes(mode)) {
+        throw new ActionError('set_security_mode 需要 off / auto / on', 'grid-ui/bad-security-mode');
+      }
+      guard.setMode(mode);
+      if (typeof runtime.persistSecurityMode === 'function') {
+        await runtime.persistSecurityMode(mode);
+      }
+      return { ok: true, mode, state: await buildState(ctx, runtime, sessionId) };
     }
 
     case 'set_permission': {

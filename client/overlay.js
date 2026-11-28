@@ -478,11 +478,21 @@
       void deleteCurrentPage(delBtn);
     });
 
+    var gearBtn = el('button', 'dshgu-page-btn dshgu-page-gear');
+    gearBtn.type = 'button';
+    gearBtn.textContent = '⚙';
+    gearBtn.title = '插件设置（安全审批）';
+    gearBtn.addEventListener('click', function (event) {
+      event.stopPropagation();
+      openSettings();
+    });
+
     pager.appendChild(prevBtn);
     pager.appendChild(ballPageEl);
     pager.appendChild(nextBtn);
     pager.appendChild(addBtn);
     pager.appendChild(delBtn);
+    pager.appendChild(gearBtn);
 
     ballEl.appendChild(head);
     ballEl.appendChild(pager);
@@ -1505,6 +1515,103 @@
     }
   }
 
+
+  // ==========================================================================
+  // 插件设置面板（v0.8.1）
+  //
+  // 为什么在画布上而不是 DSH 的插件详情页：DSH NEXT 的「插件」页只渲染 bundle 的
+  // 元信息（包含的组件 / 来源 / 版本），第三方 bundle 条目的 Config 表单在那里
+  // 没有入口（只有内置插件的配置在「内置插件配置」里）。所以设置入口由画布自己提供：
+  // 悬浮球分页区多一个 ⚙ 按钮，点开是三档单选，改完经 Host 落盘（见 host/store.js
+  // 的 settings 表），重启后仍在。
+  // ==========================================================================
+
+  var settingsEl = null;
+
+  var SECURITY_MODES = [
+    { key: 'off', label: '关闭', hint: '和以前一样：页面改模型 / 思考强度 / 权限直接生效。' },
+    { key: 'auto', label: '自动检测', hint: '动作前 1 秒内你点过鼠标就放行，否则弹卡片确认。' },
+    { key: 'on', label: '开启', hint: '这三类改动一律弹卡片，你点「允许」才执行。' }
+  ];
+
+  function currentSecurityMode() {
+    var state = ui.serverState || (ui.lastPayload && ui.lastPayload.state) || null;
+    var security = state && state.security ? state.security : null;
+    return security && typeof security.mode === 'string' ? security.mode : 'off';
+  }
+
+  function closeSettings() {
+    if (settingsEl && settingsEl.parentNode) settingsEl.parentNode.removeChild(settingsEl);
+    settingsEl = null;
+  }
+
+  function syncSettings() {
+    if (!settingsEl) return;
+    var mode = currentSecurityMode();
+    var rows = settingsEl.querySelectorAll('.dshgu-settings-option');
+    for (var i = 0; i < rows.length; i += 1) {
+      var key = rows[i].getAttribute('data-mode');
+      rows[i].classList.toggle('dshgu-settings-on', key === mode);
+      var mark = rows[i].querySelector('.dshgu-settings-mark');
+      if (mark) mark.textContent = key === mode ? '●' : '○';
+    }
+  }
+
+  function openSettings() {
+    if (settingsEl) {
+      closeSettings();
+      return;
+    }
+    settingsEl = document.createElement('div');
+    settingsEl.className = 'dshgu-settings';
+    var html =
+      '<div class="dshgu-settings-title">插件设置<span class="dshgu-settings-close">✕</span></div>' +
+      '<div class="dshgu-settings-sub">安全审批 · 决定插件里的页面能否直接改 DSH 的模型 / 思考强度 / 权限</div>';
+    for (var i = 0; i < SECURITY_MODES.length; i += 1) {
+      var item = SECURITY_MODES[i];
+      html +=
+        '<button type="button" class="dshgu-settings-option" data-mode="' +
+        item.key +
+        '">' +
+        '<span class="dshgu-settings-mark">○</span>' +
+        '<span class="dshgu-settings-text"><b>' +
+        item.label +
+        '</b><i>' +
+        item.hint +
+        '</i></span>' +
+        '</button>';
+    }
+    html += '<div class="dshgu-settings-foot">改动立刻保存（存进画布数据，重启 DSH 后仍然是这个档位）。</div>';
+    settingsEl.innerHTML = html;
+    (rootEl || document.body).appendChild(settingsEl);
+
+    settingsEl.querySelector('.dshgu-settings-close').addEventListener('click', function () {
+      closeSettings();
+    });
+    var options = settingsEl.querySelectorAll('.dshgu-settings-option');
+    for (var j = 0; j < options.length; j += 1) {
+      options[j].addEventListener('click', function (event) {
+        var key = event.currentTarget.getAttribute('data-mode');
+        void chooseSecurityMode(key);
+      });
+    }
+    syncSettings();
+  }
+
+  async function chooseSecurityMode(mode) {
+    try {
+      var result = await postAction('set_security_mode', { mode: mode });
+      adoptActionResult(result);
+      syncSettings();
+      var label = mode;
+      for (var i = 0; i < SECURITY_MODES.length; i += 1) {
+        if (SECURITY_MODES[i].key === mode) label = SECURITY_MODES[i].label;
+      }
+      toast('安全审批已设为「' + label + '」');
+    } catch (error) {
+      toast(error && error.message ? error.message : String(error));
+    }
+  }
 
   function pushState(runtime, state) {
     var payload = stateFor(runtime);

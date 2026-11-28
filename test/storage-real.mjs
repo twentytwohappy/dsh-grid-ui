@@ -78,14 +78,15 @@ const { descriptorOf } = domainModule;
 
 const spec = buildDomainSpec(z, domainModule);
 
-/** 领域声明合法，且两张表都在 */
-test('defineDomain 接受声明，表为 windows + pages', () => {
+/** 领域声明合法，且三张表都在 */
+test('defineDomain 接受声明，表为 windows + pages + settings', () => {
   const descriptor = descriptorOf(spec);
   assert.equal(descriptor.name, 'dsh_grid_ui');
   assert.equal(descriptor.version, 1);
-  assert.deepEqual([...descriptor.tables].sort(), ['pages', 'windows']);
+  assert.deepEqual([...descriptor.tables].sort(), ['pages', 'settings', 'windows']);
   assert.equal(typeof spec.tables.windows.valueSchema.parse, 'function');
   assert.equal(typeof spec.tables.pages.valueSchema.parse, 'function');
+  assert.equal(typeof spec.tables.settings.valueSchema.parse, 'function');
 });
 
 const parseWindow = (record) => spec.tables.windows.valueSchema.parse(record);

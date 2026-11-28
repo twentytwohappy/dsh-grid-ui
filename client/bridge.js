@@ -99,7 +99,7 @@
   var dsh = {
     __dshGridUi: true,
     /** 库版本，便于页面做特性探测 */
-    version: '0.8.0',
+    version: '0.8.1',
 
     // ------------------------------------------------------------ 通用
     /**
@@ -176,6 +176,14 @@
      */
     setPermission: function (preset) {
       return request('set_permission', { preset: String(preset) });
+    },
+
+    /**
+     * 读当前安全审批档位（'off' | 'auto' | 'on'）。
+     * 只能读：改档位是「人来定」的事，页面里没有写入口。
+     */
+    getSecurityMode: function () {
+      return state && state.security && state.security.mode ? state.security.mode : 'off';
     },
 
     /** 刷新模型 / 权限 / 思考强度目录。 */
