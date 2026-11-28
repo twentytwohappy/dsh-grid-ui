@@ -87,6 +87,8 @@
     broken: false,
     /** 轮询被拒（例如桌面端关闭了「普通浏览器访问」）时只提示一次 */
     pollBlocked: false,
+    /** 最近一次真实鼠标按下的时间戳（安全审批「自动检测」档用） */
+    lastGestureAt: 0,
     /** 模型 / 权限 / 思考强度目录（由 Host 的 catalog action 提供） */
     catalog: null,
     catalogAt: 0,
@@ -95,8 +97,7 @@
     lastError: null,
     lastAction: null,
     /** 全屏面板：{ id, runtime } */
-    panel: null,
-    /** 已应用过的 openPanel.at（避免重复打开/关闭） */
+    panel: null,    /** 已应用过的 openPanel.at（避免重复打开/关闭） */
     panelAt: 0,
     /** 已应用过的 focusPage.at（AI 新建窗口时自动翻页） */
     focusAt: 0,
@@ -1201,6 +1202,9 @@
     // 把最新状态广播给所有已就绪的 iframe（含全屏面板）
     broadcast();
 
+    // 有挂起的安全审批就在画布上弹卡片
+    syncApproval();
+
     // 目录 5 分钟刷新一次（模型/权限很少变化），保证下拉框不会永远停在旧列表
     if (ui.windows.size > 0 && Date.now() - ui.catalogAt > 300000) void refreshCatalog();
   }
@@ -1406,6 +1410,102 @@
     if (ui.panel && ui.panel.runtime.ready) pushState(ui.panel.runtime, ui.serverState);
   }
 
+  // ==========================================================================
+  // 安全审批卡片（v0.8.0）
+  //
+  // 插件把用户设置成「开启安全审批」或「自动检测」时，页面里改模型 / 思考强度 /
+  // 权限的请求会被 Host 拦下，挂成一条待确认的审批。这里把它画成画布底部的一张卡片，
+  // 用户点「允许」才真的执行，点「拒绝」就丢弃。卡片挂在 rootEl 上，自定义模式下
+  // 也不会被 body 的隐藏规则罩住。
+  // ==========================================================================
+
+  var approvalEl = null;
+  var approvalBusy = false;
+
+  function pendingApprovals() {
+    var state = ui.serverState || (ui.lastPayload && ui.lastPayload.state) || null;
+    var security = state && state.security ? state.security : null;
+    // Host 明确返回单条（刚被拦下的那条）时优先用它，保证弹窗立刻出现
+    if (ui.pendingApproval && ui.pendingApproval.id) {
+      var still = security && Array.isArray(security.pending)
+        ? security.pending.filter(function (item) {
+            return item && item.id === ui.pendingApproval.id;
+          })
+        : [];
+      if (still.length > 0 || !security) return [ui.pendingApproval];
+    }
+    return security && Array.isArray(security.pending) ? security.pending : [];
+  }
+
+  function syncApproval() {
+    var list = pendingApprovals();
+    var first = list[0];
+    if (!first) {
+      if (approvalEl && approvalEl.parentNode) approvalEl.parentNode.removeChild(approvalEl);
+      approvalEl = null;
+      if (ui.pendingApproval) ui.pendingApproval = null;
+      return;
+    }
+    if (!approvalEl) {
+      approvalEl = document.createElement('div');
+      approvalEl.className = 'dshgu-approval';
+      approvalEl.innerHTML =
+        '<div class="dshgu-approval-title">安全审批</div>' +
+        '<div class="dshgu-approval-body"></div>' +
+        '<div class="dshgu-approval-actions">' +
+        '<button type="button" class="dshgu-approval-deny">拒绝</button>' +
+        '<button type="button" class="dshgu-approval-allow">允许</button>' +
+        '</div>' +
+        '<div class="dshgu-approval-hint"></div>';
+      (rootEl || document.body).appendChild(approvalEl);
+      approvalEl.querySelector('.dshgu-approval-allow').addEventListener('click', function () {
+        answerApproval(first && first.id, true);
+      });
+      approvalEl.querySelector('.dshgu-approval-deny').addEventListener('click', function () {
+        answerApproval(first && first.id, false);
+      });
+    }
+    var body = approvalEl.querySelector('.dshgu-approval-body');
+    if (body) body.textContent = first.label || first.action || '插件请求更改 DSH 设置';
+    var hint = approvalEl.querySelector('.dshgu-approval-hint');
+    if (hint) {
+      var mode = ui.serverState && ui.serverState.security ? ui.serverState.security.mode : 'on';
+      hint.textContent =
+        mode === 'auto'
+          ? '自动检测档：动作前 1 秒内没有点过鼠标，所以需要你确认。'
+          : '你开启了安全审批，这类改动需要你点一次「允许」。';
+    }
+    // 一条一个 id：按钮回调里重新读当前第一条，避免闭包拿到旧 id
+    approvalEl.dataset.id = first.id;
+    approvalEl.querySelector('.dshgu-approval-allow').onclick = function () {
+      answerApproval(approvalEl.dataset.id, true);
+    };
+    approvalEl.querySelector('.dshgu-approval-deny').onclick = function () {
+      answerApproval(approvalEl.dataset.id, false);
+    };
+  }
+
+  async function answerApproval(id, allow) {
+    if (!id || approvalBusy) return;
+    approvalBusy = true;
+    if (approvalEl) approvalEl.classList.add('dshgu-approval-busy');
+    try {
+      var result = await postAction('approve', { id: id, allow: allow === true });
+      if (allow !== true) toast('已拒绝这次更改');
+      else if (result && result.approved) toast('已允许：' + ((result.approval && result.approval.label) || '更改已执行'));
+      ui.pendingApproval = null;
+      adoptActionResult(result);
+    } catch (error) {
+      ui.pendingApproval = null;
+      toast(error && error.message ? error.message : String(error));
+    } finally {
+      approvalBusy = false;
+      if (approvalEl) approvalEl.classList.remove('dshgu-approval-busy');
+      syncApproval();
+    }
+  }
+
+
   function pushState(runtime, state) {
     var payload = stateFor(runtime);
     try {
@@ -1562,7 +1662,9 @@
         body: JSON.stringify({
           sessionId: currentSessionId(),
           action: action,
-          payload: payload || {}
+          payload: payload || {},
+          // 安全审批用：最近一次真实点击的时间，Host 据此判断「自动检测」档放不放行
+          gestureAt: ui.lastGestureAt || 0
         })
       });
       var raw = await response.text();
@@ -1578,6 +1680,15 @@
       }
       if (result && result.state) ui.serverState = result.state;
       if (result && result.ok === false) {
+        // 安全审批拦下的请求：不是错误，是「等人点一下」。把卡片弹出来，别刷 toast。
+        if (result.code === 'grid-ui/needs-approval' && result.approval) {
+          ui.pendingApproval = result.approval;
+          syncApproval();
+          var waiting = new Error(result.error || '等待你在画布上确认');
+          waiting.code = result.code;
+          waiting.pending = true;
+          throw waiting;
+        }
         ui.lastError = result.error || '操作失败：' + action;
         ui.lastAction = { action: action, ok: false, at: Date.now() };
         toast(ui.lastError);
@@ -1630,6 +1741,14 @@
 
     if (data.type === 'dsh-force-exit') {
       forceExit();
+      return;
+    }
+
+    // 窗口里的页面转发过来的「用户刚在这里点过」信号（安全审批的自动检测档要用）。
+    // 只认我们自己注入的 bridge 发来的，且只更新时间戳。
+    if (data.type === 'dsh-gesture') {
+      var gestureAt = Number(data.at);
+      if (Number.isFinite(gestureAt) && gestureAt > 0) ui.lastGestureAt = gestureAt;
       return;
     }
 
@@ -1690,6 +1809,16 @@
 
   window.addEventListener('message', onWindowMessage);
   window.addEventListener('keydown', onWindowKeydown, true);
+
+  // 记录最近一次真实鼠标按下：安全审批的「自动检测」档据此判断「用户刚才是不是在动手」。
+  // 捕获阶段、passive，不影响任何页面交互。
+  window.addEventListener(
+    'pointerdown',
+    function () {
+      ui.lastGestureAt = Date.now();
+    },
+    { capture: true, passive: true }
+  );
 
   // ==========================================================================
   // 启动

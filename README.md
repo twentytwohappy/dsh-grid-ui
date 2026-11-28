@@ -556,6 +556,7 @@ height = (gridY2 - gridY1) / 200 * 100%
 - **URL 校验**：`assertUrl()` 用 `new URL()` 解析，只放行 http/https。
 - **代理**：禁止伪造 `host` / `content-length` / `connection` 等头；响应大小与超时都有上限。
 - **权限**：页面只能改成 catalog 里存在的预设，改完会读回校验（`permissionConfirmed`）。
+- **安全审批（v0.8.0）**：改模型 / 思考强度 / 权限这三类动作可以要求人工确认，档位在 DSH 的插件详情页里选（关 / 自动检测 / 开）。开启后请求先在 Host 内存里挂起，用户点「允许」才执行；「自动检测」只在动作前 1 秒内发生过真实点击时自动放行。
 
 ---
 
@@ -604,6 +605,7 @@ npm test
 | --- | --- |
 | `test/smoke.mjs` | 纯函数单测（坐标校验、sanitize、页命名、URL 校验等）29 项 |
 | `test/cookies.mjs` | cookie 解析 / 匹配 / 过期 / 上限 33 项 |
+| `test/security.mjs` | 安全审批：三档分流、手势窗口、挂起队列、审批闸门 33 项 |
 | `test/host-smoke.mjs` | 用假 ctx 起插件，断言工具注册、路由（9 条）、动作分发、feed、权限兜底、截图错误路径、代理 |
 | `test/storage-real.mjs` | 真 storageDomain + zod：读写、越界跳过、损坏恢复 6 项 |
 | `test/persist-e2e.mjs` | 建窗 → 落盘 → 重启装回 → 删窗同步 20 项 |
@@ -627,19 +629,32 @@ dsh-grid-ui/
 │   ├── catalog.js          # 模型 / 权限 / 思考强度目录（30s TTL）
 │   ├── electron.js         # 截图 + 主窗口 session（需单进程 Host）
 │   ├── cookies.js          # cookie 解析 / 罐 / session 桥
+│   ├── security.js         # 安全审批：档位 + 手势判定 + 挂起队列
 │   └── web.js              # 9 条 HTTP 路由 + tapIndex 注入
 ├── client/
 │   ├── overlay.js          # 网格层 / 窗口层 / 悬浮球 / 面板 / 模式切换
 │   └── bridge.js           # 注入到 iframe 的 window.dsh.*
 ├── styles/grid.css         # 全部样式（运行时注入 <style>）
 ├── demo/input-bar.html     # 示例：底部输入条
-├── test/                   # 5 套测试
+├── test/                   # 6 套测试
 └── README.md
 ```
 
 ---
 
 ## 17. 变更记录
+
+### v0.8.0
+
+- **新增「安全审批」设置（在 DSH 的插件详情页里改）**：插件里 AI 生成的页面能直接改模型、思考强度、权限——这三件事现在可以要求人工确认了。三档：
+  - **关**（默认）：和以前完全一样，直接执行。
+  - **自动检测**：动作发生前 **1 秒内**你点过鼠标就放行；没点过就把请求挂起，等你在画布上点「允许」。
+  - **开**：这类改动一律弹卡片确认。
+- 待确认的请求只在 Host 内存里挂 120 秒，批准时才真正执行，执行前从队列里取走（一次性，防重放）；同一条请求重复发不会刷出一堆卡片，最多同时挂 8 条。
+- 判定在 Host 侧做；`gestureAt` 由 overlay 记录（画布里的点击 + 通过 bridge 从窗口 iframe 转发上来的点击），页面自己伪造时间戳没有意义——真正拦住它的是那张卡片。
+- 弹窗是画布底部的一张深色卡片，写在 `#dshgu-approval`，挂在 `rootEl` 上，自定义模式下同样可见。`dsh.getState().security` 里能看到当前档位与挂起列表。
+- 新增 `host/security.js`（`SecurityGuard` / `gestureWithin` / `normalizeMode` / `describeAction`）与 `test/security.mjs`（35 项断言，含「off 档确实放行到真实执行」这条反向用例）。
+- 配置项 `securityApproval` 的取值直接写中文（`关闭` / `自动检测` / `开启`），下拉里看得到中文；`normalizeMode()` 同时兼容英文 `off/auto/on`、大小写与前后空格，老配置文件不会失效。
 
 ### v0.7.9
 

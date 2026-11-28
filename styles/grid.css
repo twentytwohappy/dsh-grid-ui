@@ -507,3 +507,96 @@
 body.dshgu-custom-mode > *:not(.dshgu-root) {
   display: none !important;
 }
+
+/* ---- 安全审批卡片（v0.8.0） ------------------------------------------- */
+/* 插件要改模型 / 思考强度 / 权限，而用户把审批档位调到了「开」或「自动检测」时，
+   这张卡片会从画布底部弹出，等他点一次「允许」。 */
+.dshgu-approval {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 2147483000;
+  width: min(520px, calc(100vw - 32px));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px 14px;
+  border-radius: 16px;
+  background: #111113;
+  color: #f5f5f4;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  animation: dshgu-approval-in 0.22s ease-out;
+}
+
+.dshgu-approval-busy {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+@keyframes dshgu-approval-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.dshgu-approval-title {
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #8b8b91;
+}
+
+.dshgu-approval-body {
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.dshgu-approval-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #8b8b91;
+}
+
+.dshgu-approval-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.dshgu-approval-actions button {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 18px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.dshgu-approval-actions button:hover {
+  opacity: 0.86;
+}
+
+.dshgu-approval-deny {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e6e6e4;
+}
+
+.dshgu-approval-allow {
+  background: #f5f5f4;
+  color: #111113;
+}
+

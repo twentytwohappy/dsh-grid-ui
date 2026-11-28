@@ -24,6 +24,7 @@
  */
 
 import { captureRegion } from './electron.js';
+import { GUARDED_ACTIONS, describeAction } from './security.js';
 
 /** reasoning effort 的基础约束（真实可用值来自模型的 efforts 目录） */
 const EFFORT_PATTERN = /^[A-Za-z0-9_.-]{1,32}$/;
@@ -318,6 +319,10 @@ export async function buildState(ctx, runtime, sessionId) {
     // AI 刚在某一页创建/移动了窗口时，让客户端自动翻到那一页（at 防止重复跳）
     focusPage: cache.focusPage ? { page: cache.focusPage.page, at: cache.focusPage.at } : null,
     openPanel: cache.panel ? { id: cache.panel.id, at: cache.panel.at } : null,
+    // 安全审批（v0.8.0）：按用户选的档位决定这类改动是否要先问人
+    security: runtime.security
+      ? { mode: runtime.security.mode, pending: runtime.security.list() }
+      : null,
     // 供 AI 生成的页面做能力探测：v0.4 起覆盖「会话 / 模型 / 权限 / 消息 / 画布 / 面板」
     capabilities: [
       'get_state',
@@ -437,6 +442,71 @@ function imageBlocks(payload) {
  * @param {{ sessionId?: string, action?: string, payload?: object }} body
  */
 export async function handleAction(ctx, runtime, body) {
+  const action = typeof body.action === 'string' ? body.action : '';
+  const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};
+  const sessionId =
+    typeof body.sessionId === 'string' && body.sessionId !== ''
+      ? body.sessionId
+      : runtime.cache.lastSessionId;
+
+  // 用户在画布上处理了一条审批：允许就立刻把当初那条动作执行掉，拒绝就丢弃
+  if (action === 'approve') {
+    const guard = runtime.security;
+    if (!guard) throw new ActionError('当前没有启用安全审批', 'grid-ui/no-security');
+    const id = typeof payload.id === 'string' ? payload.id : '';
+    if (id === '') throw new ActionError('approve 需要 id', 'grid-ui/bad-approval');
+    if (payload.allow !== true) {
+      const dropped = guard.drop(id);
+      return {
+        ok: true,
+        approved: false,
+        dropped,
+        state: await buildState(ctx, runtime, sessionId)
+      };
+    }
+    const entry = guard.take(id);
+    if (!entry) {
+      throw new ActionError('这条审批请求已过期或被处理过了', 'grid-ui/unknown-approval');
+    }
+    const executed = await dispatchAction(ctx, runtime, {
+      sessionId: entry.sessionId || sessionId,
+      action: entry.action,
+      payload: entry.payload
+    });
+    return { ...executed, approved: true, approval: { id: entry.id, label: entry.label } };
+  }
+
+  // 受保护的动作：按档位决定直接放行还是挂起等确认
+  if (GUARDED_ACTIONS.includes(action)) {
+    const guard = runtime.security;
+    if (guard) {
+      const decision = guard.decide(action, {
+        gestureAt: body.gestureAt,
+        sessionId,
+        payload
+      });
+      if (decision.verdict === 'pending') {
+        return {
+          ok: false,
+          code: 'grid-ui/needs-approval',
+          error: `需要你确认：${decision.approval.label}`,
+          approval: decision.approval,
+          state: await buildState(ctx, runtime, sessionId)
+        };
+      }
+    }
+  }
+
+  return dispatchAction(ctx, runtime, body);
+}
+
+/**
+ * 真正执行一条动作。
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {{ registry: import('./windows.js').WindowRegistry, cache: object, catalog: object }} runtime
+ * @param {{ sessionId?: string, action?: string, payload?: object }} body
+ */
+async function dispatchAction(ctx, runtime, body) {
   const { cache } = runtime;
   const action = typeof body.action === 'string' ? body.action : '';
   const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};

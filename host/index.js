@@ -22,10 +22,12 @@
  * 建立 RPC（ModuleLoader 的 factory 只拿到 require，没有 host.call）。
  */
 
+import Schema from '@deepseek-ai/schemastery';
 import { createCatalog } from './catalog.js';
 import { CookieJar, attachSessionCookies } from './cookies.js';
 import { electronApi, installWindowOpenRedirector, mainSession } from './electron.js';
 import { createFeed } from './feed.js';
+import { SecurityGuard, normalizeMode } from './security.js';
 import { PAGES_RECORD_KEY, openWindowDomain, pagesToRecord, restoreInto, toRecord } from './store.js';
 import { registerTools } from './tools.js';
 import { BASE_PATH, registerWeb } from './web.js';
@@ -40,6 +42,22 @@ export const name = 'dsh-grid-ui';
  *  - tools：向模型注册 create/update/remove_ui_window
  */
 export const inject = ['webServer', 'tools'];
+
+/**
+ * 插件配置：DSH 会在插件详情页把这个 schema 渲染成表单，用户改完由 configEditor
+ * 写回 cordis.patch.yml，插件重启后 `apply(ctx, config)` 拿到新值。
+ *
+ * 目前只有一项「安全审批」。它决定插件里的页面能否在用户不知情时改掉 DSH 的
+ * 模型 / 思考强度 / 权限——这是自定义 UI 里最需要一道闸门的地方。
+ */
+export const Config = Schema.object({
+  securityApproval: Schema.union(['关闭', '自动检测', '开启'])
+    .default('关闭')
+    .description(
+      '安全审批：关闭 = 和以前一样直接放行；自动检测 = 改模型 / 思考强度 / 权限前 1 秒内你点过鼠标就放行，否则弹窗确认；开启 = 这三类改动一律弹窗确认。'
+    )
+});
+
 
 /** 安全日志：不同 DSH 版本的 logger 形态不同（对象或工厂函数），两种都兼容 */
 function logInfo(ctx, message) {
@@ -60,8 +78,9 @@ function logInfo(ctx, message) {
 /**
  * 插件激活入口。
  * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {{ securityApproval?: string }} [config] 由 Config 校验后的行配置
  */
-export function apply(ctx) {
+export function apply(ctx, config) {
   /** 窗口表：进程内有效，插件卸载时清空 */
   const registry = new WindowRegistry();
 
@@ -81,11 +100,16 @@ export function apply(ctx) {
   const cookies = new CookieJar();
 
   /**
+   * 安全审批闸门：档位来自插件配置，默认 off（不拦人）。
+   */
+  const security = new SecurityGuard(normalizeMode(config && config.securityApproval));
+
+  /**
    * 运行期句柄：窗口表 + 缓存 + 模型/权限目录 + 实时动态流 + cookie 罐。
    * 路由路径是固定的（见 web.js 顶部注释），本对象通过 registerWeb 的 `live` 暴露给
    * 已注册的 handler，因此插件重载后 handler 会自动用上新的 registry。
    */
-  const runtime = { registry, cache, catalog: createCatalog(ctx), feed: createFeed(), cookies };
+  const runtime = { registry, cache, catalog: createCatalog(ctx), feed: createFeed(), cookies, security };
 
   // 0) 订阅会话事件流：把 turn / assistant / tool 事件收成「动态」，
   //    供 iframe 里的页面用 dsh.getFeed() 监看 AI 的输出进度

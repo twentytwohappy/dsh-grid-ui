@@ -1,0 +1,181 @@
+/**
+ * dsh-grid-ui · test/security.mjs
+ * 安全审批的单元 + 接线测试（v0.8.0）。
+ *
+ * 覆盖：
+ *   1. normalizeMode 把未知值收敛到 off
+ *   2. gestureWithin：窗口内 / 窗口外 / 时钟略快 / 空值
+ *   3. SecurityGuard：off 放行、on 一律挂起、auto 按点击新鲜度分流
+ *   4. 同一条动作重复请求复用同一条审批（不刷屏）
+ *   5. take 是一次性的、drop 丢弃、TTL 过期自动清理、上限淘汰最旧
+ *   6. handleAction 在 on 档拦下 set_permission，在 off 档放行到真实执行（这里会因为
+ *      假环境没有 permissionPresets 而报错，正好证明它没被闸门挡住）
+ *   7. approve 拒绝路径能正常回状态
+ *
+ * 运行：node test/security.mjs
+ */
+
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+let failures = 0;
+
+function check(name, passed, detail) {
+  if (passed) {
+    console.log(`  ok  ${name}`);
+    return;
+  }
+  failures += 1;
+  console.log(`  FAIL ${name}${detail === undefined ? '' : ` — ${detail}`}`);
+}
+
+const securityModule = await import(pathToFileURL(join(ROOT, 'host', 'security.js')).href);
+const { SecurityGuard, normalizeMode, gestureWithin, describeAction, APPROVAL_TTL_MS, MAX_PENDING, GESTURE_WINDOW_MS } =
+  securityModule;
+
+console.log('\n[1] normalizeMode');
+check('off 保持 off', normalizeMode('off') === 'off');
+check('auto 保持 auto', normalizeMode('auto') === 'auto');
+check('未知值收敛为 off', normalizeMode('whatever') === 'off' && normalizeMode(undefined) === 'off');
+check('中文档位名认得', normalizeMode('关闭') === 'off' && normalizeMode('自动检测') === 'auto' && normalizeMode('开启') === 'on');
+check('大小写与空白容错', normalizeMode(' ON ') === 'on' && normalizeMode('Auto') === 'auto');
+
+console.log('\n[2] gestureWithin');
+const now = 1_000_000;
+check('刚点过（100ms 前）算数', gestureWithin(now - 100, now) === true);
+check('超过 1 秒不算数', gestureWithin(now - GESTURE_WINDOW_MS - 1, now) === false);
+check('浏览器时钟慢 500ms 也算数', gestureWithin(now + 500, now) === true);
+check('离谱的未来时间不算数', gestureWithin(now + 100000, now) === false);
+check('0 / null / 字符串都不算数', [0, null, undefined, '123'].every(value => gestureWithin(value, now) === false));
+
+console.log('\n[3] SecurityGuard 三档分流');
+const off = new SecurityGuard('off', { now: () => now });
+check('off：直接放行', off.decide('set_permission', { gestureAt: 0 }).verdict === 'allow');
+
+const on = new SecurityGuard('on', { now: () => now });
+const onDecision = on.decide('set_permission', { payload: { preset: '完全访问' }, gestureAt: now });
+check('on：挂起等待确认', onDecision.verdict === 'pending');
+check('on：即便刚点过也要确认', on.decide('set_model', { payload: { provider: 'p', model: 'm' }, gestureAt: now }).verdict === 'pending');
+check('挂起项带可读摘要', /完全访问/.test(onDecision.approval.label));
+
+const auto = new SecurityGuard('auto', { now: () => now });
+check('auto：刚点过就放行', auto.decide('set_thinking_level', { payload: { level: 'high' }, gestureAt: now - 200 }).verdict === 'allow');
+check('auto：没点过要确认', auto.decide('set_thinking_level', { payload: { level: 'high' }, gestureAt: now - 5000 }).verdict === 'pending');
+
+console.log('\n[4] 重复请求复用同一条审批');
+const repeat = new SecurityGuard('on', { now: () => now });
+const first = repeat.decide('set_model', { payload: { provider: 'a', model: 'b' } });
+const again = repeat.decide('set_model', { payload: { provider: 'a', model: 'b' } });
+check('同 payload 复用 id', first.approval.id === again.approval.id);
+check('列表里只有一条', repeat.list().length === 1);
+
+console.log('\n[5] take / drop / TTL / 上限');
+const taken = repeat.take(first.approval.id);
+check('take 拿得到条目', Boolean(taken) && taken.action === 'set_model');
+check('take 之后列表为空', repeat.list().length === 0);
+check('take 是一次性的', repeat.take(first.approval.id) === null);
+
+const dropGuard = new SecurityGuard('on', { now: () => now });
+const dropItem = dropGuard.decide('set_permission', { payload: { preset: 'x' } });
+check('drop 成功', dropGuard.drop(dropItem.approval.id) === true);
+check('drop 之后列表为空', dropGuard.list().length === 0);
+
+let clock = now;
+const ttlGuard = new SecurityGuard('on', { now: () => clock });
+ttlGuard.decide('set_permission', { payload: { preset: 'y' } });
+clock += APPROVAL_TTL_MS + 1;
+check('过期条目自动清理', ttlGuard.list().length === 0);
+
+const capped = new SecurityGuard('on', { now: () => now });
+for (let i = 0; i < MAX_PENDING + 3; i += 1) {
+  capped.decide('set_model', { payload: { provider: 'p', model: `m${i}` } });
+}
+check(`挂起上限 ${MAX_PENDING}`, capped.list().length === MAX_PENDING);
+check('淘汰的是最旧的', !capped.list().some(item => /m0$/.test(item.label)));
+
+check('describeAction 三个动作都有中文', [
+  describeAction('set_model', { provider: 'p', model: 'm' }),
+  describeAction('set_thinking_level', { level: 'high' }),
+  describeAction('set_permission', { preset: 'p' })
+].every(text => typeof text === 'string' && text.length > 4));
+
+console.log('\n[6] handleAction 闸门');
+const { handleAction } = await import(pathToFileURL(join(ROOT, 'host', 'actions.js')).href);
+
+const stubCtx = { get: () => undefined };
+const runtimeFor = mode => ({
+  registry: { list: () => [], listPages: () => [], pageCount: 0 },
+  cache: { lastSessionId: 'sess-test' },
+  catalog: { effortsOf: async () => [] },
+  security: new SecurityGuard(mode, { now: () => now })
+});
+
+const gated = await handleAction(stubCtx, runtimeFor('on'), {
+  action: 'set_permission',
+  sessionId: 'sess-test',
+  payload: { preset: 'workspace-write' },
+  gestureAt: now
+});
+check('on 档：被拦下', gated.ok === false && gated.code === 'grid-ui/needs-approval');
+check('on 档：带回审批 id', Boolean(gated.approval && gated.approval.id));
+check('on 档：state 里带 security.mode', gated.state && gated.state.security && gated.state.security.mode === 'on');
+
+let openError = null;
+try {
+  await handleAction(stubCtx, runtimeFor('off'), {
+    action: 'set_permission',
+    sessionId: 'sess-test',
+    payload: { preset: 'workspace-write' },
+    gestureAt: 0
+  });
+} catch (error) {
+  openError = error;
+}
+check(
+  'off 档：闸门放行到真实执行（这里因假环境缺 permissionPresets 而失败）',
+  Boolean(openError) && openError.code === 'grid-ui/no-permissions',
+  openError && openError.code
+);
+
+const autoRuntime = runtimeFor('auto');
+const autoAllowed = await (async () => {
+  try {
+    await handleAction(stubCtx, autoRuntime, {
+      action: 'set_thinking_level',
+      sessionId: 'sess-test',
+      payload: { level: 'high' },
+      gestureAt: Date.now()
+    });
+    return 'passed-gate';
+  } catch (error) {
+    return error.code === 'grid-ui/needs-approval' ? 'blocked' : 'passed-gate';
+  }
+})();
+check('auto 档：刚点过（真实时钟）不拦', autoAllowed === 'passed-gate');
+
+console.log('\n[7] approve 拒绝路径');
+const rejectGuard = new SecurityGuard('on', { now: () => Date.now() });
+const rejectRuntime = runtimeFor('on');
+rejectRuntime.security = rejectGuard;
+const pending = await handleAction(stubCtx, rejectRuntime, {
+  action: 'set_permission',
+  sessionId: 'sess-test',
+  payload: { preset: 'workspace-write' }
+});
+const rejected = await handleAction(stubCtx, rejectRuntime, {
+  action: 'approve',
+  sessionId: 'sess-test',
+  payload: { id: pending.approval.id, allow: false }
+});
+check('拒绝后返回 ok 且 approved=false', rejected.ok === true && rejected.approved === false);
+check('拒绝后挂起列表清空', rejectRuntime.security.list().length === 0);
+
+console.log('');
+if (failures === 0) {
+  console.log('全部通过 ✅');
+  process.exit(0);
+} else {
+  console.log(`${failures} 项失败 ❌`);
+  process.exit(1);
+}

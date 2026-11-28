@@ -99,7 +99,7 @@
   var dsh = {
     __dshGridUi: true,
     /** 库版本，便于页面做特性探测 */
-    version: '0.7.9',
+    version: '0.8.0',
 
     // ------------------------------------------------------------ 通用
     /**
@@ -434,6 +434,21 @@
       }
     },
     true
+  );
+
+  // ---- 用户在这个窗口里点了鼠标：告诉父页面「刚刚有真实交互」 ---------------
+  // 安全审批的「自动检测」档只有在动作前一秒内发生过点击时才放行，而 iframe 里的
+  // 点击父页面收不到（跨源），所以由这里转发一个时间戳上去。
+  window.addEventListener(
+    'pointerdown',
+    function () {
+      try {
+        window.parent.postMessage({ type: 'dsh-gesture', at: Date.now() }, '*');
+      } catch (error) {
+        /* ignore */
+      }
+    },
+    { capture: true, passive: true }
   );
 
   // ---- 握手：通知父页面“脚本已就绪”，父页面据此判定 iframe 未崩溃 --------
