@@ -7,7 +7,7 @@
 
 让 DSH 的界面变成一块可以任意捏的液态画布：AI 通过工具在 **200 × 200 逻辑网格**上开窗、翻页、弹面板，窗口里可以是任意 HTML，也可以直接嵌一个网址；页面里的 JS 又能反过来驱动 DSH——切模型、调思考强度、改权限、发消息（还能带截图当附件）。
 
-- 当前版本：**0.7.9**
+- 当前版本：**0.8.3**
 - 形态：**Host 半插件 + 注入式浏览器 overlay**（不需要 Client 插件包，不需要重启应用即可刷新 overlay）
 - 依赖服务：`webServer`、`tools`
 - 运行环境：DSH Desktop 推荐（截图 / cookie 共享需要 Electron 主进程，见第 7 节）
@@ -643,6 +643,12 @@ dsh-grid-ui/
 ---
 
 ## 17. 变更记录
+
+### v0.8.3
+
+- **修：「自动检测」档可以被页面脚本用合成事件骗过**。实测（自动检测档，全程没有真实鼠标）：页面里 `document.dispatchEvent(new PointerEvent('pointerdown'))` 之后立刻调 `dsh.setPermission('danger-full-access')` —— **成功了**。原因是桥接层只看「有没有 pointerdown 事件」，没看 `event.isTrusted`，脚本自己造的事件同样会转发 `dsh-gesture` 上去。
+- 现在三处都加了 `isTrusted === true` 的校验：`client/bridge.js` 的 pointerdown 转发、`client/overlay.js` 顶层 pointerdown 记录、以及 `dsh-gesture` 消息处理（额外要求 `event.source` 必须是本插件自己的 iframe，且时间戳不能是未来时间）。合成事件不再算「用户动过鼠标」，自动检测档会正常弹卡片要求确认。
+- **必须说清楚的边界**：「自动检测」不是安全边界，只是个防手滑的便利闸。页面里运行的 JS 与桥接跑在同一个 window 上，它完全可以自己 `parent.postMessage({type:'dsh-gesture'})`，这一层拦不住蓄意伪造；真正需要人来把关时请用 **开启** 档 —— 审批卡片的「允许 / 拒绝」画在 overlay 自己的文档里，页面脚本碰不到那个按钮。
 
 ### v0.8.2
 

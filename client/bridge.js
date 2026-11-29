@@ -99,7 +99,7 @@
   var dsh = {
     __dshGridUi: true,
     /** 库版本，便于页面做特性探测 */
-    version: '0.8.2',
+    version: '0.8.3',
 
     // ------------------------------------------------------------ 通用
     /**
@@ -447,9 +447,12 @@
   // ---- 用户在这个窗口里点了鼠标：告诉父页面「刚刚有真实交互」 ---------------
   // 安全审批的「自动检测」档只有在动作前一秒内发生过点击时才放行，而 iframe 里的
   // 点击父页面收不到（跨源），所以由这里转发一个时间戳上去。
+  // isTrusted 必须是 true：页面脚本 dispatchEvent 出来的合成事件不算数，
+  // 否则页面自己造一个 pointerdown 就能骗过这道闸门。
   window.addEventListener(
     'pointerdown',
-    function () {
+    function (event) {
+      if (!event || event.isTrusted !== true) return;
       try {
         window.parent.postMessage({ type: 'dsh-gesture', at: Date.now() }, '*');
       } catch (error) {

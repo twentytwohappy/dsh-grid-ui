@@ -1856,10 +1856,19 @@
     }
 
     // 窗口里的页面转发过来的「用户刚在这里点过」信号（安全审批的自动检测档要用）。
-    // 只认我们自己注入的 bridge 发来的，且只更新时间戳。
+    // 只认我们自己注入的 bridge 发来的、且只更新时间戳。
     if (data.type === 'dsh-gesture') {
       var gestureAt = Number(data.at);
-      if (Number.isFinite(gestureAt) && gestureAt > 0) ui.lastGestureAt = gestureAt;
+      var gestureSource = null;
+      ui.windows.forEach(function (runtime) {
+        if (!gestureSource && runtime && runtime.iframe && runtime.iframe.contentWindow === event.source) {
+          gestureSource = runtime;
+        }
+      });
+      if (!gestureSource) return;
+      if (Number.isFinite(gestureAt) && gestureAt > 0 && gestureAt <= Date.now() + 2000) {
+        ui.lastGestureAt = gestureAt;
+      }
       return;
     }
 
@@ -1922,10 +1931,11 @@
   window.addEventListener('keydown', onWindowKeydown, true);
 
   // 记录最近一次真实鼠标按下：安全审批的「自动检测」档据此判断「用户刚才是不是在动手」。
-  // 捕获阶段、passive，不影响任何页面交互。
+  // 捕获阶段、passive，不影响任何页面交互；isTrusted 为假说明是脚本合成的事件，不算数。
   window.addEventListener(
     'pointerdown',
-    function () {
+    function (event) {
+      if (!event || event.isTrusted !== true) return;
       ui.lastGestureAt = Date.now();
     },
     { capture: true, passive: true }
