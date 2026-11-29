@@ -484,7 +484,11 @@
     gearBtn.title = '插件设置（安全审批）';
     gearBtn.addEventListener('click', function (event) {
       event.stopPropagation();
-      openSettings();
+      try {
+        openSettings();
+      } catch (error) {
+        toast('设置面板出错：' + (error && error.message ? error.message : String(error)));
+      }
     });
 
     pager.appendChild(prevBtn);

@@ -529,6 +529,7 @@ body.dshgu-custom-mode > *:not(.dshgu-root) {
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.08);
   font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   animation: dshgu-approval-in 0.22s ease-out;
+  pointer-events: auto;
 }
 
 .dshgu-approval-busy {
@@ -616,6 +617,9 @@ body.dshgu-custom-mode > *:not(.dshgu-root) {
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.08);
   font: 13px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
   z-index: 2147483001;
+  /* 根容器是 pointer-events: none（点击穿透给 DSH 页面），
+     浮层必须自己重新开启，否则看得见但点不动。 */
+  pointer-events: auto;
 }
 
 .dshgu-settings-title {

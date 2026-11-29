@@ -644,6 +644,12 @@ dsh-grid-ui/
 
 ## 17. 变更记录
 
+### v0.8.2
+
+- **修：设置面板与审批卡片「看得见、点不动」**。`.dshgu-root` 是 `pointer-events: none`（让网格层点击穿透给 DSH 页面），所有浮层必须自己把 `pointer-events` 打开。v0.8.1 新加的 `.dshgu-settings` 和 v0.8.0 的 `.dshgu-approval` 都漏了这一步 —— 结果 ⚙ 能点开面板，但面板里的三档、✕、「允许 / 拒绝」全都点不动，点击直接穿到下面的画布上（真实鼠标点测时才暴露：面板开着、点「开启」没反应，反而把底下的页面翻了一页）。
+- 现在两处都补上 `pointer-events: auto`，并用真实鼠标（`SetCursorPos` + `mouse_event`）在 DSH NEXT 窗口里逐项验证：⚙ 打开面板 → 选「开启」→ 页面调 `dsh.setThinkingLevel` 被拦 → 卡片弹「把思考强度调到「high」」→ 点「允许」→ `getState().thinkingLevel === 'high'`，档位写盘为 `securityMode: "on"`。
+- 顺带说明一个副作用：审批被拦下的那次调用，页面已经拿到 rejection，所以「允许」执行成功后**不会**自动回填到发起的那个 promise —— 页面要重新发一次才能看到结果。
+
 ### v0.8.1
 
 - **设置入口搬到画布上**：DSH NEXT 的「插件」页只渲染 bundle 的元信息（包含的组件 / 来源 / 版本号），第三方 bundle 的 `Config` 表单在那里没有入口——所以 v0.8.0 的下拉框你根本看不到。现在悬浮球的分页区多了一个 **⚙** 按钮（自定义模式下可见），点开就是三档单选：关闭 / 自动检测 / 开启。
