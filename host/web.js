@@ -391,6 +391,32 @@ export function registerWeb(ctx, runtime) {
     })
   );
 
+  // ---- GET <base>/hid：鼠标设备监听的诊断快照 ---------------------------
+  // 只读：列出助手看到了哪些鼠标、最近一次点击（含是否注入）、以及原始日志尾巴。
+  // 用于确认「硬件层能不能看到点击」，也是设置面板里设备列表的数据源。
+  keep(() =>
+    webServer.register({
+      kind: 'exact',
+      path: `${BASE_PATH}/hid`,
+      handler: (req, res) => {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, error: 'method not allowed' });
+          return;
+        }
+        try {
+          const hid = live.runtime.hid;
+          if (hid && hid.status === 'idle') hid.start(); // 懒启动：第一个来查的人负责拉起助手
+          sendJson(res, 200, {
+            ok: true,
+            hid: hid ? hid.snapshot() : { status: 'unavailable', reason: '鼠标助手未初始化', devices: [], lastClick: null, recent: [] }
+          });
+        } catch (error) {
+          sendError(res, error);
+        }
+      }
+    })
+  );
+
   // ---- GET <base>/feed：AI 输出监看（增量）-----------------------------
   // 为什么单独一条路由而不是塞进 /state：动态可能有几十条、每轮都在变，
   // 放进 700ms 的状态轮询会把带宽烧掉。这里支持 ?since=<seq> 只取增量。

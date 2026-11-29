@@ -308,7 +308,7 @@ check(
     first.tools.some((tool) => tool.name === name)
   )
 );
-check('注册 9 条路由', first.routes.size === 9, [...first.routes.keys()].join(' '));
+check('注册 10 条路由', first.routes.size === 10, [...first.routes.keys()].join(' '));
 check(
   '路由路径固定（不带实例 ID）',
   JSON.stringify([...first.routes.keys()].sort()) ===
@@ -318,6 +318,7 @@ check(
         '/dsh-grid-ui/assets/bridge.js',
         '/dsh-grid-ui/assets/grid.css',
         '/dsh-grid-ui/state',
+        '/dsh-grid-ui/hid',
         '/dsh-grid-ui/feed',
         '/dsh-grid-ui/fetch',
         '/dsh-grid-ui/window',
@@ -518,7 +519,7 @@ try {
 }
 check('重新激活不抛错（不撞 duplicate route）', reloadError === undefined, reloadError && reloadError.message);
 check('不重复注册路由（复用第一轮）', second.routes.size === 0, [...second.routes.keys()].join(' '));
-check('旧路由仍在服务', first.routes.size === 9 && oldPaths.every((path) => first.routes.has(path)));
+check('旧路由仍在服务', first.routes.size === 10 && oldPaths.every((path) => first.routes.has(path)));
 
 // handler 必须看到新的 runtime：第二个实例里新建窗口，第一个实例的 state 也应立刻反映
 const secondTool2 = second.tools.find((tool) => tool.name === 'create_ui_window');

@@ -28,6 +28,7 @@ import { CookieJar, attachSessionCookies } from './cookies.js';
 import { electronApi, installWindowOpenRedirector, mainSession } from './electron.js';
 import { createFeed } from './feed.js';
 import { SecurityGuard, normalizeMode } from './security.js';
+import { HidWatch } from './hid.js';
 import {
   PAGES_RECORD_KEY,
   SETTINGS_RECORD_KEY,
@@ -117,7 +118,13 @@ export function apply(ctx, config) {
    * 路由路径是固定的（见 web.js 顶部注释），本对象通过 registerWeb 的 `live` 暴露给
    * 已注册的 handler，因此插件重载后 handler 会自动用上新的 registry。
    */
-  const runtime = { registry, cache, catalog: createCatalog(ctx), feed: createFeed(), cookies, security };
+  /**
+   * 鼠标设备监听：从浏览器外面判断「是哪只鼠标点的、是不是注入的」。
+   * 助手起不来就降级为 unavailable，自动检测退回到 isTrusted 那一套。
+   */
+  const hid = new HidWatch({ log: (message) => logInfo(ctx, message) });
+
+  const runtime = { registry, cache, catalog: createCatalog(ctx), feed: createFeed(), cookies, security, hid };
 
   // 0) 订阅会话事件流：把 turn / assistant / tool 事件收成「动态」，
   //    供 iframe 里的页面用 dsh.getFeed() 监看 AI 的输出进度
@@ -143,6 +150,10 @@ export function apply(ctx, config) {
 
   // 2) 模型工具
   registerTools(ctx, runtime);
+
+  // 2.4) 鼠标助手：懒启动（第一次被查询时才编译 + 启动），
+  //      免得测试环境里凭空多一个常驻子进程把 node 挂住。
+  ctx.effect(() => () => hid.stop());
 
   // 2.5) cookie 桥：只有 Host 与 Electron 主进程同进程时才可用（见 host/electron.js）
   attachCookieBridge(ctx, runtime);
