@@ -63,6 +63,30 @@ const auto = new SecurityGuard('auto', { now: () => now });
 check('auto：刚点过就放行', auto.decide('set_thinking_level', { payload: { level: 'high' }, gestureAt: now - 200 }).verdict === 'allow');
 check('auto：没点过要确认', auto.decide('set_thinking_level', { payload: { level: 'high' }, gestureAt: now - 5000 }).verdict === 'pending');
 
+// v0.9.0：信任鼠标的硬件证据优先于浏览器手势
+const hw = new SecurityGuard('auto', { now: () => now });
+check(
+  'auto：信任鼠标刚点过 → 放行',
+  hw.decide('set_permission', { payload: { preset: 'a' }, gestureAt: 0, hardwareTrust: 'granted' }).verdict === 'allow'
+);
+check(
+  'auto：浏览器说点过、但硬件没点 → 仍要确认',
+  hw.decide('set_permission', { payload: { preset: 'b' }, gestureAt: now, hardwareTrust: 'denied' }).verdict === 'pending'
+);
+check(
+  'auto：没配信任设备 → 退回浏览器手势',
+  hw.decide('set_permission', { payload: { preset: 'c' }, gestureAt: now, hardwareTrust: undefined }).verdict === 'allow'
+);
+const hwOn = new SecurityGuard('on', { now: () => now });
+check(
+  'on：硬件点过也要确认',
+  hwOn.decide('set_model', { payload: { provider: 'p', model: 'm' }, hardwareTrust: 'granted' }).verdict === 'pending'
+);
+check(
+  'off：硬件拒绝也放行',
+  new SecurityGuard('off', { now: () => now }).decide('set_model', { payload: {}, hardwareTrust: 'denied' }).verdict === 'allow'
+);
+
 console.log('\n[4] 重复请求复用同一条审批');
 const repeat = new SecurityGuard('on', { now: () => now });
 const first = repeat.decide('set_model', { payload: { provider: 'a', model: 'b' } });
@@ -196,6 +220,46 @@ const backToOff = await handleAction(stubCtx, switchRuntime, {
   payload: { mode: '随便什么' }
 });
 check('未知档位收敛为 off', backToOff.mode === 'off' && switchRuntime.security.mode === 'off');
+
+console.log('\n[9] set_trusted_devices 信任鼠标白名单');
+const trustRuntime = runtimeFor('auto');
+const savedTrust = [];
+trustRuntime.persistTrustedDevices = (ids) => {
+  savedTrust.push(ids.slice());
+  trustRuntime.trustedDevices = ids.slice();
+  return Promise.resolve();
+};
+const trustedResult = await handleAction(stubCtx, trustRuntime, {
+  action: 'set_trusted_devices',
+  sessionId: 'sess-test',
+  payload: { ids: ['\\\\?\\HID#VID_046D&PID_C534', '  ', '\\\\?\\HID#VID_413C&PID_301A'] }
+});
+check('过滤空白项并写盘', savedTrust.length === 1 && savedTrust[0].length === 2);
+check('返回值带回白名单', trustedResult.ok === true && trustedResult.trusted.length === 2);
+check('state.security.trusted 已更新', trustedResult.state.security.trusted.length === 2);
+
+const clearedTrust = await handleAction(stubCtx, trustRuntime, {
+  action: 'set_trusted_devices',
+  sessionId: 'sess-test',
+  payload: {}
+});
+check('缺省参数清空白名单', clearedTrust.trusted.length === 0 && trustRuntime.trustedDevices.length === 0);
+
+// 没勾设备时不应影响档位判定：hardwareTrust 为 undefined，沿用浏览器手势
+let gestureOutcome = 'unknown';
+try {
+  await handleAction(stubCtx, trustRuntime, {
+    action: 'set_thinking_level',
+    sessionId: 'sess-test',
+    payload: { level: 'high' },
+    gestureAt: now
+  });
+  gestureOutcome = 'passed';
+} catch (error) {
+  // 闸门放行后会走到真正的执行逻辑，stub 环境里会因为没有模型而报错 —— 这正好证明它没被拦
+  gestureOutcome = error && error.code === 'grid-ui/unknown-model' ? 'gate-passed' : 'blocked';
+}
+check('无白名单 + 新鲜手势 → 闸门放行', gestureOutcome === 'gate-passed');
 
 console.log('');
 if (failures === 0) {

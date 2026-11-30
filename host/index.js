@@ -124,7 +124,7 @@ export function apply(ctx, config) {
    */
   const hid = new HidWatch({ log: (message) => logInfo(ctx, message) });
 
-  const runtime = { registry, cache, catalog: createCatalog(ctx), feed: createFeed(), cookies, security, hid };
+  const runtime = { registry, cache, catalog: createCatalog(ctx), feed: createFeed(), cookies, security, hid, trustedDevices: [] };
 
   // 0) 订阅会话事件流：把 turn / assistant / tool 事件收成「动态」，
   //    供 iframe 里的页面用 dsh.getFeed() 监看 AI 的输出进度
@@ -359,10 +359,29 @@ function attachPersistence(ctx, registry, runtime) {
         if (stored && stored.securityMode) {
           runtime.security.setMode(normalizeMode(stored.securityMode));
         }
+        if (stored && Array.isArray(stored.trustedDevices)) {
+          runtime.trustedDevices = stored.trustedDevices.filter((id) => typeof id === 'string' && id);
+        }
         runtime.persistSecurityMode = (mode) => {
           try {
             return Promise.resolve(
-              tables.settings.put(SETTINGS_RECORD_KEY, settingsToRecord(normalizeMode(mode)))
+              tables.settings.put(
+                SETTINGS_RECORD_KEY,
+                settingsToRecord(normalizeMode(mode), runtime.trustedDevices || [])
+              )
+            );
+          } catch (error) {
+            return Promise.resolve();
+          }
+        };
+        runtime.persistTrustedDevices = (ids) => {
+          runtime.trustedDevices = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id) : [];
+          try {
+            return Promise.resolve(
+              tables.settings.put(
+                SETTINGS_RECORD_KEY,
+                settingsToRecord(runtime.security.mode, runtime.trustedDevices)
+              )
             );
           } catch (error) {
             return Promise.resolve();

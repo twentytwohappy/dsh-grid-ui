@@ -1559,6 +1559,111 @@
       var mark = rows[i].querySelector('.dshgu-settings-mark');
       if (mark) mark.textContent = key === mode ? '●' : '○';
     }
+    renderDevices();
+  }
+
+  /** 当前 security 快照（档位 / 设备 / 助手状态） */
+  function currentSecurity() {
+    var state = ui.serverState || (ui.lastPayload && ui.lastPayload.state) || null;
+    return state && state.security ? state.security : null;
+  }
+
+  /**
+   * 「信任的鼠标」列表（v0.9.0）：勾上的设备才算数，自动检测档只认它们的真实点击。
+   * 助手没跑起来时只显示原因，不让用户白勾。
+   */
+  function renderDevices() {
+    if (!settingsEl) return;
+    var box = settingsEl.querySelector('#dshgu-devices');
+    if (!box) return;
+    var security = currentSecurity();
+    if (!security) {
+      box.innerHTML = '<div class="dshgu-settings-hint">这一版 DSH 没有提供安全审批状态。</div>';
+      return;
+    }
+    var hid = security.hid || {};
+    var devices = Array.isArray(security.devices) ? security.devices : [];
+    var trusted = Array.isArray(security.trusted) ? security.trusted : [];
+    var html = '';
+
+    if (hid.status !== 'running') {
+      var why = hid.status === 'unavailable' ? '鼠标助手不可用：' + (hid.reason || '未知原因') : '鼠标助手还没启动（点一下这里等它起来）';
+      html += '<div class="dshgu-settings-hint dshgu-settings-warn">' + escapeText(why) + '</div>';
+    } else if (devices.length === 0) {
+      html += '<div class="dshgu-settings-hint">还没看到鼠标设备。</div>';
+    } else {
+      for (var i = 0; i < devices.length; i += 1) {
+        var device = devices[i];
+        var on = trusted.indexOf(device.id) >= 0;
+        html +=
+          '<button type="button" class="dshgu-device" data-device="' +
+          escapeAttr(device.id) +
+          '">' +
+          '<span class="dshgu-device-mark">' +
+          (on ? '☑' : '☐') +
+          '</span>' +
+          '<span class="dshgu-device-text"><b>' +
+          escapeText(device.label) +
+          '</b><i>点击 ' +
+          String(device.clicks || 0) +
+          ' 次' +
+          (device.lastAgoMs === null || device.lastAgoMs === undefined
+            ? ''
+            : ' · 最近 ' + Math.round(device.lastAgoMs / 100) / 10 + 's 前') +
+          '</i></span>' +
+          '</button>';
+      }
+    }
+
+    var last = security.lastClick;
+    if (last) {
+      html +=
+        '<div class="dshgu-settings-hint">最近一次点击：' +
+        escapeText(last.label) +
+        (last.injected ? '（脚本注入 · 不算数）' : '（真实点击）') +
+        '</div>';
+    }
+    if (trusted.length > 0) {
+      html += '<div class="dshgu-settings-hint">只认已勾选设备的真实点击；别的鼠标点了不算。</div>';
+    } else {
+      html += '<div class="dshgu-settings-hint">没勾任何设备时，自动检测沿用浏览器里的点击判断。</div>';
+    }
+
+    box.innerHTML = html;
+    var items = box.querySelectorAll('.dshgu-device');
+    for (var j = 0; j < items.length; j += 1) {
+      items[j].addEventListener('click', function (event) {
+        var id = event.currentTarget.getAttribute('data-device');
+        void toggleTrustedDevice(id);
+      });
+    }
+  }
+
+  async function toggleTrustedDevice(id) {
+    var security = currentSecurity();
+    var trusted = security && Array.isArray(security.trusted) ? security.trusted.slice() : [];
+    var index = trusted.indexOf(id);
+    if (index >= 0) trusted.splice(index, 1);
+    else trusted.push(id);
+    try {
+      var result = await postAction('set_trusted_devices', { ids: trusted });
+      adoptActionResult(result);
+      syncSettings();
+      toast(trusted.indexOf(id) >= 0 ? '已信任该鼠标' : '已取消信任');
+    } catch (error) {
+      toast(error && error.message ? error.message : String(error));
+    }
+  }
+
+  function escapeText(value) {
+    return String(value === undefined || value === null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function escapeAttr(value) {
+    return escapeText(value).replace(/"/g, '&quot;');
   }
 
   function openSettings() {
@@ -1585,6 +1690,7 @@
         '</i></span>' +
         '</button>';
     }
+    html += '<div class="dshgu-settings-sect">信任的鼠标</div><div id="dshgu-devices"></div>';
     html += '<div class="dshgu-settings-foot">改动立刻保存（存进画布数据，重启 DSH 后仍然是这个档位）。</div>';
     settingsEl.innerHTML = html;
     (rootEl || document.body).appendChild(settingsEl);

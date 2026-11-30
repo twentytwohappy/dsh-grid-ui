@@ -127,14 +127,22 @@ export class SecurityGuard {
   /**
    * 判定一条动作能不能直接执行。
    * @param {string} action
-   * @param {{ gestureAt?: number, sessionId?: string, payload?: object }} request
+   * @param {{ gestureAt?: number, sessionId?: string, payload?: object,
+   *           hardwareTrust?: 'granted' | 'denied' }} request
+   *   hardwareTrust 来自 Host 侧鼠标助手（v0.9.0）：
+   *   'granted' = 1 秒内有被信任的鼠标真实点过；'denied' = 配置了信任设备但没有；
+   *   不传 = 没配信任设备或助手不可用，退回浏览器侧 gestureAt 判定。
    * @returns {{ verdict: 'allow' } | { verdict: 'pending', approval: object }}
    */
   decide(action, request = {}) {
     const now = this.#now();
     if (this.#mode === 'off') return { verdict: 'allow' };
-    if (this.#mode === 'auto' && gestureWithin(request.gestureAt, now)) {
-      return { verdict: 'allow' };
+    if (this.#mode === 'auto') {
+      if (request.hardwareTrust === 'granted') return { verdict: 'allow' };
+      // 只在「没有硬件证据可用」时才信浏览器侧的 gestureAt
+      if (request.hardwareTrust !== 'denied' && gestureWithin(request.gestureAt, now)) {
+        return { verdict: 'allow' };
+      }
     }
     this.prune(now);
     // 同一条动作重复请求时复用未过期的条目，避免页面轮询把弹窗刷成一片

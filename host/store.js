@@ -114,6 +114,8 @@ export function buildDomainSpec(z, domainModule) {
    */
   const settingsRecord = z.object({
     securityMode: z.string().default('off'),
+    /** 被信任的鼠标设备 id（HID 设备路径），空数组 = 不限制设备（v0.9.0） */
+    trustedDevices: z.array(z.string()).default([]),
     updatedAt: z.string()
   });
 
@@ -220,8 +222,12 @@ export function pagesToRecord(names) {
 }
 
 /** 把设置转成可存盘记录 */
-export function settingsToRecord(securityMode) {
-  return { securityMode: String(securityMode || 'off'), updatedAt: new Date().toISOString() };
+export function settingsToRecord(securityMode, trustedDevices = []) {
+  return {
+    securityMode: String(securityMode || 'off'),
+    trustedDevices: Array.isArray(trustedDevices) ? trustedDevices.map(String) : [],
+    updatedAt: new Date().toISOString()
+  };
 }
 
 /**

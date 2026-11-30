@@ -685,3 +685,48 @@ body.dshgu-custom-mode > *:not(.dshgu-root) {
 }
 
 .dshgu-page-gear { font-size: 12px; }
+
+/* ---- v0.9.0「信任的鼠标」列表 ---- */
+.dshgu-settings-sect {
+  margin: 10px 0 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #8b8b91;
+  text-transform: uppercase;
+}
+
+.dshgu-device {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  appearance: none;
+  text-align: left;
+  font: inherit;
+  color: #f2f2f0;
+  background: #1a1a1c;
+  border: 1px solid #2a2a2d;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.dshgu-device:hover { background: #212124; border-color: #3a3a3e; }
+
+.dshgu-device-mark { font-size: 13px; line-height: 1.35; color: #f2f2f0; }
+
+.dshgu-device-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dshgu-device-text b { font-size: 12.5px; font-weight: 650; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.dshgu-device-text i { font-style: normal; font-size: 11px; color: #8b8b91; }
+
+.dshgu-settings-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #8b8b91;
+}
+
+.dshgu-settings-warn { color: #ffb4a8; }

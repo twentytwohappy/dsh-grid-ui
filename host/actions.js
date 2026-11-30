@@ -24,7 +24,7 @@
  */
 
 import { captureRegion } from './electron.js';
-import { GUARDED_ACTIONS, SECURITY_MODE_LABELS, SECURITY_MODES, describeAction, normalizeMode } from './security.js';
+import { GUARDED_ACTIONS, GESTURE_WINDOW_MS as GESTURE_WINDOW_MS_HID, SECURITY_MODE_LABELS, SECURITY_MODES, describeAction, normalizeMode } from './security.js';
 
 /** reasoning effort 的基础约束（真实可用值来自模型的 efforts 目录） */
 const EFFORT_PATTERN = /^[A-Za-z0-9_.-]{1,32}$/;
@@ -325,7 +325,18 @@ export async function buildState(ctx, runtime, sessionId) {
           mode: runtime.security.mode,
           pending: runtime.security.list(),
           modes: SECURITY_MODES.slice(),
-          labels: { ...SECURITY_MODE_LABELS }
+          labels: { ...SECURITY_MODE_LABELS },
+          // v0.9.0：设备白名单 + 鼠标助手状态（设置面板里勾选「信任的鼠标」用）
+          trusted: Array.isArray(runtime.trustedDevices) ? runtime.trustedDevices.slice() : [],
+          devices: runtime.hid ? runtime.hid.snapshot().devices : [],
+          hid: runtime.hid ? { status: runtime.hid.status, reason: runtime.hid.reason } : null,
+          lastClick: runtime.hid && runtime.hid.lastClick
+            ? {
+                label: runtime.hid.lastClick.label,
+                injected: runtime.hid.lastClick.injected,
+                agoMs: Date.now() - runtime.hid.lastClick.at
+              }
+            : null
         }
       : null,
     // 供 AI 生成的页面做能力探测：v0.4 起覆盖「会话 / 模型 / 权限 / 消息 / 画布 / 面板」
@@ -488,7 +499,8 @@ export async function handleAction(ctx, runtime, body) {
       const decision = guard.decide(action, {
         gestureAt: body.gestureAt,
         sessionId,
-        payload
+        payload,
+        hardwareTrust: hardwareTrustOf(runtime)
       });
       if (decision.verdict === 'pending') {
         return {
@@ -503,6 +515,20 @@ export async function handleAction(ctx, runtime, body) {
   }
 
   return dispatchAction(ctx, runtime, body);
+}
+
+/**
+ * 用 Host 侧的鼠标助手给出「硬件信任」证据（v0.9.0）。
+ *
+ * - 用户勾了信任设备、且助手在跑：1 秒内有那些设备的真实点击 → 'granted'，
+ *   否则 'denied'（此时**不**再采信浏览器侧的 gestureAt，防止页面伪造）。
+ * - 没勾设备（默认）或助手不可用：返回 undefined，退回 isTrusted 手势判定。
+ */
+export function hardwareTrustOf(runtime) {
+  const trusted = Array.isArray(runtime && runtime.trustedDevices) ? runtime.trustedDevices : [];
+  const hid = runtime && runtime.hid;
+  if (trusted.length === 0 || !hid || hid.status !== 'running') return undefined;
+  return hid.trustedClickWithin(GESTURE_WINDOW_MS_HID, trusted) ? 'granted' : 'denied';
 }
 
 /**
@@ -566,6 +592,21 @@ async function dispatchAction(ctx, runtime, body) {
         await runtime.persistSecurityMode(mode);
       }
       return { ok: true, mode, state: await buildState(ctx, runtime, sessionId) };
+    }
+
+    /**
+     * 设置「信任的鼠标」（v0.9.0）：ids 是 HID 设备路径，空数组 = 不限制设备。
+     * 只写设置，不碰审批档位；写盘后把最新 state 返回给客户端。
+     */
+    case 'set_trusted_devices': {
+      const raw = Array.isArray(payload.ids) ? payload.ids : [];
+      const ids = raw.filter((id) => typeof id === 'string' && id.trim() !== '').map((id) => id.trim());
+      if (typeof runtime.persistTrustedDevices === 'function') {
+        await runtime.persistTrustedDevices(ids);
+      } else {
+        runtime.trustedDevices = ids;
+      }
+      return { ok: true, trusted: ids.slice(), state: await buildState(ctx, runtime, sessionId) };
     }
 
     case 'set_permission': {
