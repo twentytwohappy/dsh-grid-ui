@@ -7,7 +7,7 @@
 
 让 DSH 的界面变成一块可以任意捏的液态画布：AI 通过工具在 **200 × 200 逻辑网格**上开窗、翻页、弹面板，窗口里可以是任意 HTML，也可以直接嵌一个网址；页面里的 JS 又能反过来驱动 DSH——切模型、调思考强度、改权限、发消息（还能带截图当附件）。
 
-- 当前版本：0.9.5
+- 当前版本：1.0.0-preview.1
 - 形态：**Host 半插件 + 注入式浏览器 overlay**（不需要 Client 插件包，不需要重启应用即可刷新 overlay）
 - 依赖服务：`webServer`、`tools`
 - 运行环境：DSH Desktop 推荐（截图 / cookie 共享需要 Electron 主进程，见第 7 节）
@@ -643,6 +643,38 @@ dsh-grid-ui/
 ---
 
 ## 17. 变更记录
+
+### v1.0.0-preview.1（预览版）
+
+> 这是 1.0 的预览版：九个方向一起落地，接口稳定后转正。
+
+**1）悬浮球贴边隐藏**
+把球拖到屏幕任意一边松手（距离 < 16px），球会收起成一条 6px 的细边，只留一点点在屏幕上；鼠标碰到那条边它自己滑出来。也可以手动触发：<code>dsh.ball.hide()</code> / <code>dsh.ball.show()</code> / 快捷键 <code>Ctrl+Shift+H</code>。收起状态不会写进 localStorage，刷新即恢复。
+
+**2）沉浸模式**
+<code>dsh.immersive.enter()</code>（或 <code>Ctrl+Shift+M</code>）让整个窗口进全屏：浏览器层会隐藏任务栏，DSH 自己的侧栏和标题在自定义模式下本来就不显示，于是整块屏幕就是画布。<code>Esc</code> 退出。
+
+> 说明：让窗口「置底」需要 Electron 主进程能力，而当前 DSH NEXT 以隔离 Host 运行插件（<code>Cannot find module 'electron'</code>），所以这里只做到全屏铺满，不做置底。
+
+**3）多窗口 / 独立画布视图**
+三种办法同时可用：
+- 悬浮球的画布页本身就支持多页，一个画布可以摊开 20 页；
+- <code>dsh.openWindow(page)</code> 会新开一个只显示第 page 页的**只读视图窗口**（<code>/dsh-grid-ui/view?page=N</code>），可以把不同画布并排扔到两块屏幕上；
+- 也可以直接给地址加 <code>?dshgu_page=N</code>，让任意一个 DSH 窗口定格在第 N 页。
+
+**4）本地文件引用**
+页面里可以直接用电脑上的文件：
+<code>&lt;img src="/dsh-grid-ui/file?path=D:/pics/a.png"&gt;</code>、<code>&lt;video&gt;</code>、<code>&lt;audio&gt;</code>、PDF 都行。
+JS 侧有糖：<code>dsh.file('C:/x/a.png').image('封面')</code> / <code>.video()</code> / <code>.audio()</code>，也可以用 <code>dsh.file(path).url</code> 自己拼。单文件上限 64MB，MIME 按扩展名给。
+
+**5）新手引导页**
+新工具 <code>create_guide_pages</code> 一键生成三页引导：开始（画布怎么用）、Vibe Coding（怎么用说话写界面）、Computer Use（让它替你点鼠标 + 安全线）。每页一个铺满画布的窗口，自带排版。
+
+**6）快捷键补全**
+<code>Ctrl+Shift+R</code> 回原生界面 · <code>Ctrl+Shift+H</code> 收起/取出悬浮球 · <code>Ctrl+Shift+M</code> 沉浸模式。
+
+**7）新路由**
+<code>GET /dsh-grid-ui/file?path=</code>、<code>GET /dsh-grid-ui/view?page=</code>（路由总数 10 → 12）。
 
 ### v0.9.5
 

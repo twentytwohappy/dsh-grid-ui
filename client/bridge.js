@@ -99,7 +99,7 @@
   var dsh = {
     __dshGridUi: true,
     /** 库版本，便于页面做特性探测 */
-    version: '0.9.5',
+    version: '1.0.0-preview.1',
 
     // ------------------------------------------------------------ 通用
     /**
@@ -406,6 +406,35 @@
     },
 
     /** 是否正在放映（读本地状态，不发请求）。 */
+    /** 沉浸模式：整个 DSH 窗口变成画布（浏览器全屏，任务栏隐藏）。 */
+    immersive: {
+      enter: function () { return request('immersive', { on: true }); },
+      exit: function () { return request('immersive', { on: false }); },
+      toggle: function () { return request('immersive', {}); },
+      isOn: function () { return Boolean(document.fullscreenElement); }
+    },
+
+    /** 悬浮球：收起成屏幕边缘的一条细边，或者再拿出来。 */
+    ball: {
+      hide: function () { return request('toggle_ball', { force: 'hide' }); },
+      show: function () { return request('toggle_ball', { force: 'show' }); },
+      toggle: function () { return request('toggle_ball', {}); }
+    },
+
+    /** 多窗口：新开一个只显示指定画布页的窗口（page 从 1 开始）。 */
+    openWindow: function (page) { return request('open_view', { page: page }); },
+
+    /** 本地文件：把电脑里的文件当页面资源用。 */
+    file: function (absolutePath) {
+      var url = '/dsh-grid-ui/file?path=' + encodeURIComponent(String(absolutePath || ''));
+      return {
+        url: url,
+        image: function (alt) { return '<img src="' + url + '" alt="' + String(alt || '') + '">'; },
+        video: function () { return '<video src="' + url + '" controls></video>'; },
+        audio: function () { return '<audio src="' + url + '" controls></audio>'; }
+      };
+    },
+
     isFilming: function () {
       return Boolean(state && state.film && state.film.on);
     },

@@ -25,8 +25,8 @@
  * 它本来就是常驻的 UI 层；要彻底拿掉就重启 DSH。
  */
 
-import { readFileSync, statSync } from 'node:fs';
-import { dirname, extname, join } from 'node:path';
+import { createReadStream, readFileSync, statSync } from 'node:fs';
+import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ActionError, buildState, handleAction } from './actions.js';
@@ -47,7 +47,21 @@ const FILES = {
 
 const CONTENT_TYPES = new Map([
   ['.js', 'application/javascript; charset=utf-8'],
-  ['.css', 'text/css; charset=utf-8']
+  ['.css', 'text/css; charset=utf-8'],
+  ['.html', 'text/html; charset=utf-8'],
+  ['.txt', 'text/plain; charset=utf-8'],
+  ['.json', 'application/json; charset=utf-8'],
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.webp', 'image/webp'],
+  ['.gif', 'image/gif'],
+  ['.svg', 'image/svg+xml'],
+  ['.mp4', 'video/mp4'],
+  ['.webm', 'video/webm'],
+  ['.mp3', 'audio/mpeg'],
+  ['.wav', 'audio/wav'],
+  ['.pdf', 'application/pdf']
 ]);
 
 /** 请求体上限：窗口 HTML 最大 200KB，但 send_message 可携带 base64 图片（最多 6 张），给到 24MB */
@@ -316,6 +330,48 @@ function warn(ctx, message) {
  * @param {import('@deepseek-ai/cordis').Context} ctx
  * @param {{ registry: import('./windows.js').WindowRegistry, cache: object, catalog: object }} runtime
  */
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
+
+function escapeAttr(value) {
+  return String(value === undefined || value === null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** 独立视图页：极简只读画布，不开 overlay、不连 bridge，只把某一页的窗口摆出来 */
+function renderViewPage({ page, total, windows, pages }) {
+  const found = (pages || []).find((item) => item.index === page - 1);
+  const name = (found && found.name) || '第 ' + page + ' 页';
+  const cards = windows
+    .map((item) => {
+      const rect = item.rect || { x1: 0, y1: 0, x2: 100, y2: 100 };
+      const style =
+        'left:' + rect.x1 / 2 + '%;top:' + rect.y1 / 2 + '%;width:' + (rect.x2 - rect.x1) / 2 + '%;height:' + (rect.y2 - rect.y1) / 2 + '%;';
+      const frame = item.url
+        ? '<iframe src="' + escapeAttr(item.url) + '" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>'
+        : '<iframe sandbox="allow-scripts allow-forms" srcdoc="' + escapeAttr(item.html || '') + '"></iframe>';
+      return '<div class="win" style="' + style + '">' + frame + '</div>';
+    })
+    .join('');
+  return [
+    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">',
+    '<title>' + escapeAttr(name) + ' · dsh-grid-ui</title>',
+    '<style>',
+    'html,body{margin:0;height:100%;background:#0b0b0d;color:#f4f4f5;font:13px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}',
+    'header{display:flex;align-items:center;gap:10px;padding:8px 14px;background:#111113;border-bottom:1px solid #26262a;font-size:12px;color:#a1a1aa}',
+    'header b{color:#f4f4f5;font-size:13px}',
+    '#canvas{position:relative;height:calc(100% - 38px)}',
+    '.win{position:absolute;border-radius:12px;overflow:hidden;background:#fff;box-shadow:0 10px 30px rgba(0,0,0,.4)}',
+    '.win iframe{width:100%;height:100%;border:0;display:block}',
+    '</style></head><body>',
+    '<header><b>' + escapeAttr(name) + '</b><span>第 ' + page + ' / ' + total + ' 页 · ' + windows.length + ' 个窗口 · 只读视图</span></header>',
+    '<div id="canvas">' + cards + '</div>',
+    '</body></html>'
+  ].join('');
+}
+
 export function registerWeb(ctx, runtime) {
   // 无论是否首次挂载，都先让 handler 看到最新的 ctx / runtime
   live = { ctx, runtime };
@@ -364,6 +420,87 @@ export function registerWeb(ctx, runtime) {
       })
     );
   }
+
+  // ---- GET <base>/file?path=...：把本地文件喂给画布里的页面 -------------
+  // 用途：<img src="/dsh-grid-ui/file?path=D:/pics/a.png">、<video>、<audio>、PDF…
+  // 读取范围 = Host 进程能读的文件，单文件上限 64MB。
+  keep(() =>
+    webServer.register({
+      kind: 'exact',
+      path: `${BASE_PATH}/file`,
+      handler: (req, res) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          sendJson(res, 405, { ok: false, error: 'method not allowed' });
+          return;
+        }
+        try {
+          const raw = queryOf(req).get('path');
+          if (!raw) {
+            sendJson(res, 400, { ok: false, error: '缺少 path 参数' });
+            return;
+          }
+          let target = raw;
+          try {
+            target = decodeURIComponent(raw);
+          } catch {
+            target = raw;
+          }
+          target = isAbsolute(target) ? target : resolve(target);
+          const stat = statSync(target);
+          if (!stat.isFile()) {
+            sendJson(res, 400, { ok: false, error: '不是一个文件：' + target });
+            return;
+          }
+          if (stat.size > MAX_FILE_BYTES) {
+            sendJson(res, 413, { ok: false, error: '文件太大（上限 64MB）：' + stat.size });
+            return;
+          }
+          res.statusCode = 200;
+          res.setHeader('content-type', CONTENT_TYPES.get(extname(target).toLowerCase()) || 'application/octet-stream');
+          res.setHeader('content-length', String(stat.size));
+          res.setHeader('cache-control', 'no-store');
+          if (req.method === 'HEAD') {
+            res.end();
+            return;
+          }
+          createReadStream(target).pipe(res);
+        } catch (error) {
+          sendJson(res, 404, {
+            ok: false,
+            error: '读不到这个文件：' + (error instanceof Error ? error.message : String(error))
+          });
+        }
+      }
+    })
+  );
+
+  // ---- GET <base>/view?page=N：一块独立的只读画布（多窗口并排看画布用）----
+  keep(() =>
+    webServer.register({
+      kind: 'exact',
+      path: `${BASE_PATH}/view`,
+      handler: (req, res) => {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, error: 'method not allowed' });
+          return;
+        }
+        try {
+          const registry = live.runtime.registry;
+          const pages = registry.listPages();
+          const total = pages.length || 1;
+          const raw = parseInt(queryOf(req).get('page') || '1', 10);
+          const page = Math.min(Math.max(1, isFinite(raw) ? raw : 1), total);
+          const windows = registry.list().filter((item) => (item.page || 0) + 1 === page);
+          res.statusCode = 200;
+          res.setHeader('content-type', 'text/html; charset=utf-8');
+          res.setHeader('cache-control', 'no-store');
+          res.end(renderViewPage({ page, total, windows, pages }));
+        } catch (error) {
+          sendError(res, error);
+        }
+      }
+    })
+  );
 
   // ---- GET <base>/state：窗口列表 + DSH 状态快照（轮询入口）-------------
   keep(() =>

@@ -816,3 +816,42 @@ body.dshgu-custom-mode > *:not(.dshgu-root) {
 }
 
 .dshgu-approval-input:focus { border-color: #6a6a72; }
+
+/* ==========================================================================
+   贴边隐藏：球拖到屏幕边缘松手后缩成一条细边，鼠标碰到边缘再滑出来
+   ========================================================================== */
+.dshgu-ball-hidden {
+  transition: transform 0.18s ease;
+  opacity: 0.92;
+}
+.dshgu-ball-hidden:hover {
+  opacity: 1;
+}
+.dshgu-hotzone {
+  position: fixed;
+  z-index: 2147483001;
+  display: none;
+  background: transparent;
+  pointer-events: auto;
+}
+.dshgu-hotzone[data-edge='left'],
+.dshgu-hotzone[data-edge='right'] {
+  cursor: ew-resize;
+}
+.dshgu-hotzone[data-edge='top'],
+.dshgu-hotzone[data-edge='bottom'] {
+  cursor: ns-resize;
+}
+.dshgu-hotzone:hover {
+  background: rgba(17, 17, 19, 0.08);
+}
+
+/* ==========================================================================
+   沉浸模式：整窗进全屏时收掉多余的内边距，让画布真正铺满
+   ========================================================================== */
+html.dshgu-immersive .dshgu-root {
+  inset: 0;
+}
+html.dshgu-immersive body {
+  overflow: hidden;
+}

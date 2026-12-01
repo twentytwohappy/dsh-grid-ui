@@ -11,6 +11,7 @@
  */
 
 import { GRID_SIZE, MAX_PAGES, MAX_WINDOWS_PER_PAGE, assertRect, GridUiError } from './windows.js';
+import { GUIDE_PAGES } from './guides.js';
 import { sanitizeHtml } from './sanitize.js';
 
 /** 网格坐标的 JSON Schema 片段（保持极简，范围在 execute 里校验以给出中文报错） */
@@ -393,6 +394,30 @@ export function registerTools(ctx, runtime) {
     async execute() {
       runtime.cache.panel = null;
       return '已关闭全屏面板。';
+    }
+  });
+
+  tools.register({
+    name: 'create_guide_pages',
+    description:
+      '创建（或重建）三页新手引导画布：开始 / Vibe Coding / Computer Use。每页一个铺满画布的窗口，内容自带排版，适合插件刚装好时给用户看。',
+    parameters: PARAMETERS_EMPTY,
+    output: textOutput(),
+    async execute() {
+      const made = [];
+      for (const guide of GUIDE_PAGES) {
+        const index = registry.addPage(guide.name);
+        registry.upsert({
+          id: 'guide_' + index,
+          kind: 'window',
+          page: index,
+          rect: { x1: 6, y1: 5, x2: 194, y2: 195 },
+          html: guide.html,
+          title: guide.name
+        });
+        made.push(guide.name);
+      }
+      return `已创建 ${made.length} 页新手引导：${made.join(' / ')}。点悬浮球进入自定义模式，用 ▲▼ 翻页查看。`;
     }
   });
 }

@@ -276,6 +276,132 @@
     if (saved) placeBall(saved.x, saved.y);
   }
 
+  // ==========================================================================
+  // 贴边隐藏：球拖到屏幕边缘松手就收起来，只留一条细边；鼠标碰到边缘再滑出来
+  // ==========================================================================
+
+  var EDGE_SNAP = 16;      // 松手时离边缘小于这个距离就自动收起
+  var EDGE_PEEK = 6;       // 收起后露在外面多少像素
+  var ballHiddenEdge = null;
+  var hotzoneEl = null;
+
+  function ensureHotzone() {
+    if (hotzoneEl && hotzoneEl.parentNode) return hotzoneEl;
+    hotzoneEl = el('div', 'dshgu-hotzone');
+    hotzoneEl.addEventListener('pointerenter', function () { showBall(); });
+    hotzoneEl.addEventListener('pointerdown', function () { showBall(); });
+    (rootEl || document.body).appendChild(hotzoneEl);
+    return hotzoneEl;
+  }
+
+  function hideBallAt(edge) {
+    if (!ballEl) return;
+    var rect = ballEl.getBoundingClientRect();
+    var zone = ensureHotzone();
+    ballHiddenEdge = edge;
+    ballEl.classList.add('dshgu-ball-hidden');
+    if (ballEl.setAttribute) ballEl.setAttribute('data-edge', edge);
+    if (zone.setAttribute) zone.setAttribute('data-edge', edge);
+    zone.style.display = 'block';
+    if (edge === 'left' || edge === 'right') {
+      var top = Math.max(0, rect.top);
+      var height = Math.min(rect.height, window.innerHeight - top);
+      zone.style.top = top + 'px';
+      zone.style.height = height + 'px';
+      zone.style.width = EDGE_PEEK + 'px';
+      zone.style.left = edge === 'left' ? '0px' : (window.innerWidth - EDGE_PEEK) + 'px';
+      ballEl.style.transform = edge === 'left'
+        ? 'translateX(' + (-(rect.width - EDGE_PEEK)) + 'px)'
+        : 'translateX(' + (rect.width - EDGE_PEEK) + 'px)';
+    } else {
+      var left = Math.max(0, rect.left);
+      var width = Math.min(rect.width, window.innerWidth - left);
+      zone.style.left = left + 'px';
+      zone.style.width = width + 'px';
+      zone.style.height = EDGE_PEEK + 'px';
+      zone.style.top = edge === 'top' ? '0px' : (window.innerHeight - EDGE_PEEK) + 'px';
+      ballEl.style.transform = edge === 'top'
+        ? 'translateY(' + (-(rect.height - EDGE_PEEK)) + 'px)'
+        : 'translateY(' + (rect.height - EDGE_PEEK) + 'px)';
+    }
+  }
+
+  function showBall() {
+    ballHiddenEdge = null;
+    if (ballEl) {
+      ballEl.classList.remove('dshgu-ball-hidden');
+      ballEl.style.transform = '';
+      if (ballEl.removeAttribute) ballEl.removeAttribute('data-edge');
+    }
+    if (hotzoneEl) {
+      hotzoneEl.style.display = 'none';
+      if (hotzoneEl.removeAttribute) hotzoneEl.removeAttribute('data-edge');
+    }
+  }
+
+  function toggleBallHidden() {
+    if (ballHiddenEdge) showBall();
+    else {
+      var rect = ballEl.getBoundingClientRect();
+      var mid = rect.left + rect.width / 2;
+      hideBallAt(mid < window.innerWidth / 2 ? 'left' : 'right');
+    }
+  }
+
+  /** 拖动松手时判断要不要贴边收起 */
+  function maybeHideBallOnEdge() {
+    if (!ballEl) return;
+    var rect = ballEl.getBoundingClientRect();
+    var left = rect.left;
+    var right = window.innerWidth - rect.right;
+    var top = rect.top;
+    var bottom = window.innerHeight - rect.bottom;
+    var min = Math.min(left, right, top, bottom);
+    if (min > EDGE_SNAP) { showBall(); return; }
+    if (min === left) hideBallAt('left');
+    else if (min === right) hideBallAt('right');
+    else if (min === top) hideBallAt('top');
+    else hideBallAt('bottom');
+  }
+
+  // ==========================================================================
+  // 沉浸模式：把 DSH 窗口整个变成画布（浏览器全屏 = 隐藏任务栏）
+  // ==========================================================================
+
+  var immersiveOn = false;
+
+  function syncImmersive() {
+    immersiveOn = Boolean(document.fullscreenElement);
+    document.documentElement.classList.toggle('dshgu-immersive', immersiveOn);
+    if (immersiveOn) showBall();
+    if (typeof broadcast === 'function') broadcast();
+  }
+
+  async function enterImmersive() {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      }
+      syncImmersive();
+      toast('已进入沉浸模式 · 鼠标移到屏幕边缘调出悬浮球 · Esc 退出');
+    } catch (error) {
+      toast('进入沉浸模式失败：' + (error && error.message ? error.message : String(error)));
+    }
+  }
+
+  function exitImmersive() {
+    try {
+      if (document.fullscreenElement) document.exitFullscreen();
+    } catch (error) {
+      /* ignore */
+    }
+  }
+
+  function toggleImmersive() {
+    if (document.fullscreenElement) exitImmersive();
+    else enterImmersive();
+  }
+
   /** 页控件：上一次 / 下一页 / 新建 / 删除（删除需要 2 秒内点两次） */
   var deleteArmed = 0;
 
@@ -343,6 +469,7 @@
           parseFloat(ballEl.style.left) || BALL_MARGIN,
           parseFloat(ballEl.style.top) || BALL_MARGIN
         );
+        maybeHideBallOnEdge();
       }
       ballDrag.pointerId = null;
     }
@@ -357,7 +484,10 @@
       if (!isFinite(left) || !isFinite(top)) return;
       var placed = placeBall(left, top);
       if (placed) saveBallPosition(placed.x, placed.y);
+      if (ballHiddenEdge) hideBallAt(ballHiddenEdge);
     });
+
+    document.addEventListener('fullscreenchange', syncImmersive);
 
     // 恢复上次的位置
     restoreBallPosition();
@@ -1980,6 +2110,33 @@
       return { ok: true };
     }
 
+    if (action === 'immersive') {
+      var wantOn = payload && payload.on;
+      if (wantOn === false) exitImmersive();
+      else if (wantOn === true) await enterImmersive();
+      else toggleImmersive();
+      return { ok: true, immersive: Boolean(document.fullscreenElement) };
+    }
+
+    if (action === 'toggle_ball') {
+      toggleBallHidden();
+      return { ok: true, hidden: ballHiddenEdge };
+    }
+
+    if (action === 'open_view') {
+      // 多窗口：浏览器里新开一个只显示指定画布页的窗口（桌面版由 Host 决定是否弹系统浏览器）
+      var pageIndex = payload && typeof payload.page === 'number' ? payload.page : (ui.page + 1);
+      var url = window.location.origin + BASE + '/view?page=' + pageIndex;
+      try {
+        var opened = window.open(url, '_blank', 'width=1100,height=760');
+        if (!opened) toast('浏览器拦下了新窗口，已把链接复制到剪贴板：' + url);
+      } catch (error) {
+        toast('打开新窗口失败：' + (error && error.message ? error.message : String(error)));
+      }
+      try { if (navigator.clipboard) navigator.clipboard.writeText(url); } catch (error) { /* ignore */ }
+      return { ok: true, url: url };
+    }
+
     if (action === 'page_goto') {
       var target = ui.page;
       if (payload && typeof payload.delta === 'number') target = ui.page + payload.delta;
@@ -2209,6 +2366,19 @@
 
   // 需求 3.6 / 验收 7：全局快捷键，捕获阶段拦截，避免被浏览器刷新吃掉
   function onWindowKeydown(event) {
+    if (event && event.ctrlKey && event.shiftKey && !event.altKey) {
+      var key = String(event.key || '').toLowerCase();
+      if (key === 'h') {
+        event.preventDefault();
+        toggleBallHidden();
+        return;
+      }
+      if (key === 'm') {
+        event.preventDefault();
+        toggleImmersive();
+        return;
+      }
+    }
     if (event.ctrlKey && event.shiftKey && (event.key === 'R' || event.key === 'r')) {
       event.preventDefault();
       event.stopPropagation();
@@ -2310,6 +2480,7 @@
     rootEl.classList.toggle('dshgu-custom', ui.custom);
     document.body.classList.toggle('dshgu-custom-mode', ui.custom);
     await pollNow();
+    applyPageFromUrl();
     void refreshCatalog();
     pollTimer = window.setInterval(pollNow, POLL_INTERVAL_MS);
 
@@ -2350,6 +2521,30 @@
       false,
       12000
     );
+  }
+
+  /**
+   * ?dshgu_page=N：让同一个 DSH 页面可以按「指定画布页」打开。
+   * 配合浏览器多开或多显示器，就能同时看几块不同的画布。
+   */
+  function applyPageFromUrl() {
+    try {
+      var params = new URLSearchParams(window.location.search || '');
+      var raw = params.get('dshgu_page');
+      if (raw === null) return;
+      var index = parseInt(raw, 10);
+      if (!isFinite(index)) return;
+      var total = pageCountSafe();
+      index = Math.max(0, Math.min(total - 1, index - 1));
+      if (index === ui.page) return;
+      gotoPage(index, true);
+      ui.custom = true;
+      if (rootEl) rootEl.classList.add('dshgu-custom');
+      if (document.body) document.body.classList.add('dshgu-custom-mode');
+      toast('已按链接参数打开第 ' + (index + 1) + ' 页');
+    } catch (error) {
+      /* ignore */
+    }
   }
 
   /** 页数：拿不到就返回 1，只用于自检文案 */
