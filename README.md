@@ -7,7 +7,7 @@
 
 让 DSH 的界面变成一块可以任意捏的液态画布：AI 通过工具在 **200 × 200 逻辑网格**上开窗、翻页、弹面板，窗口里可以是任意 HTML，也可以直接嵌一个网址；页面里的 JS 又能反过来驱动 DSH——切模型、调思考强度、改权限、发消息（还能带截图当附件）。
 
-- 当前版本：1.0.0-preview.1
+- 当前版本：1.0.1-preview
 - 形态：**Host 半插件 + 注入式浏览器 overlay**（不需要 Client 插件包，不需要重启应用即可刷新 overlay）
 - 依赖服务：`webServer`、`tools`
 - 运行环境：DSH Desktop 推荐（截图 / cookie 共享需要 Electron 主进程，见第 7 节）
@@ -138,7 +138,27 @@ setx DSH_DESKTOP_ISOLATED_HOST 0
 
 ---
 
-## 3. 核心概念
+## 3. 手动安装（下载仓库文件）
+
+不想用 npm / git 的话，把仓库的文件直接搬进去就行 —— 让别人替你装时，把这一段发给 AI 即可：
+
+1. 从 GitHub 下载仓库压缩包（Code → Download ZIP），解压出 `dsh-grid-ui` 文件夹；
+2. 把整个文件夹放到插件目录里：
+   `C:\Users\<你的用户名>\.dsh\profiles\desktop\node_modules\dsh-grid-ui`
+   （目录不存在就先新建；里面应当能直接看到 `package.json`、`host\`、`client\`）
+3. 打开配置文件 `C:\Users\<你的用户名>\.dsh\profiles\desktop\cordis.yml`（没有就新建），确认插件被启用：
+   ```yaml
+   plugins:
+     dsh-grid-ui:
+       enabled: true
+   ```
+   > 已经装过旧版的话，把这一步当作「覆盖升级」，旧的 `node_modules\dsh-grid-ui` 直接替换即可。
+4. 重启 DSH Desktop。打开任意会话，左上角出现悬浮球就说明装好了；没出现按 `Ctrl+R` 刷新一次界面。
+
+**想要教程画布？** 把仓库里的 `presets/tutorial-canvas.json` 复制成
+`C:\Users\<你的用户名>\.dsh\storages\dsh_grid_ui.json`，再重启 DSH，就会看到三页教程（开始 / Vibe Coding / Computer Use）。想留着原来的画布，先备份这个文件。
+
+### 3. 其它安装方式
 
 ### 3.1 网格
 
@@ -643,6 +663,21 @@ dsh-grid-ui/
 ---
 
 ## 17. 变更记录
+
+### v1.0.1-preview
+
+**1）设置面板里的「功能入口」**
+悬浮球 ⚙ 打开设置，新增一节按钮，1.0 的能力全都能点出来：
+- 进入 / 退出沉浸模式（全屏，任务栏隐藏）
+- 把悬浮球收进屏幕边缘 / 取出来
+- 在新窗口打开当前画布页（只读视图）
+- 生成新手引导页（画布末尾追加三页教程）
+
+（本地文件引用是给页面代码用的，没有做成按钮。）
+
+**2）仓库自带教程画布**
+仓库里多了 `presets/tutorial-canvas.json` —— 一份可以直接替换的存储文件，包含三页教程（开始 / Vibe Coding / Computer Use）。
+安装方式见下面「3. 手动安装（下载仓库文件）」一节；也可以`node scripts/export-tutorial-preset.mjs --install` 一键写进去。
 
 ### v1.0.0-preview.1（预览版）
 
