@@ -818,7 +818,7 @@ body.dshgu-custom-mode > *:not(.dshgu-root) {
 .dshgu-approval-input:focus { border-color: #6a6a72; }
 
 /* ==========================================================================
-   Ìù±ßÒş²Ø£ºÇòÍÏµ½ÆÁÄ»±ßÔµËÉÊÖºóËõ³ÉÒ»ÌõÏ¸±ß£¬Êó±êÅöµ½±ßÔµÔÙ»¬³öÀ´
+   ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø£ï¿½ï¿½ï¿½ï¿½Ïµï¿½ï¿½ï¿½Ä»ï¿½ï¿½Ôµï¿½ï¿½ï¿½Öºï¿½ï¿½ï¿½ï¿½ï¿½Ò»ï¿½ï¿½Ï¸ï¿½ß£ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ôµï¿½Ù»ï¿½ï¿½ï¿½ï¿½ï¿½
    ========================================================================== */
 .dshgu-ball-hidden {
   transition: transform 0.18s ease;
@@ -847,11 +847,41 @@ body.dshgu-custom-mode > *:not(.dshgu-root) {
 }
 
 /* ==========================================================================
-   ³Á½şÄ£Ê½£ºÕû´°½øÈ«ÆÁÊ±ÊÕµô¶àÓàµÄÄÚ±ß¾à£¬ÈÃ»­²¼ÕæÕıÆÌÂú
+   ï¿½ï¿½ï¿½ï¿½Ä£Ê½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½Ê±ï¿½Õµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ú±ß¾à£¬ï¿½Ã»ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
    ========================================================================== */
 html.dshgu-immersive .dshgu-root {
   inset: 0;
 }
 html.dshgu-immersive body {
   overflow: hidden;
+}
+
+/* è®¾ç½®é¢æ¿é‡Œçš„åŠŸèƒ½å…¥å£æŒ‰é’® */
+.dshgu-settings-action {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  padding: 9px 11px;
+  text-align: left;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #f4f4f5;
+  cursor: pointer;
+  font: inherit;
+}
+.dshgu-settings-action:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+.dshgu-settings-action-mark {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+.dshgu-settings-action-hint {
+  display: block;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #8b8b91;
 }
