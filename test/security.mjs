@@ -412,7 +412,8 @@ try {
 }
 check('密码正确 → 放行执行', approveRight === 'approved' || approveRight === 'executed');
 
-// 忘记密码：只认信任鼠标的真实点击
+// 忘记密码：只认「真实、非注入」的硬件点击
+pwRuntime.hid.lastClick = { label: '046D:C534', injected: false, at: 0 }; // 1 秒之前的老点击
 let recoveryUntrusted = '';
 try {
   await handleAction(stubCtx, pwRuntime, { action: 'recovery_click', sessionId: 'sess-test', payload: {} });
@@ -420,6 +421,14 @@ try {
   recoveryUntrusted = error && error.code ? error.code : 'unknown';
 }
 check('没配信任鼠标 → 恢复点击不算', recoveryUntrusted === 'grid-ui/not-trusted-click');
+pwRuntime.hid.lastClick = { label: '046D:C534', injected: true, at: Date.now() }; // 刚被注入的点击
+let recoveryInjected = '';
+try {
+  await handleAction(stubCtx, pwRuntime, { action: 'recovery_click', sessionId: 'sess-test', payload: {} });
+} catch (error) {
+  recoveryInjected = error && error.code ? error.code : 'unknown';
+}
+check('注入的点击不算', recoveryInjected === 'grid-ui/not-trusted-click');
 
 pwRuntime.trustedDevices = ['046D:C534'];
 const recState = pwRuntime.hid;

@@ -686,7 +686,16 @@ async function dispatchAction(ctx, runtime, body) {
         return { ok: true, cleared: false, clicks: 0, need: RECOVERY_CLICKS, state: await buildState(ctx, runtime, sessionId) };
       }
       const trust = hardwareTrustOf(runtime);
-      if (trust !== 'granted') {
+      // v0.9.5：没配白名单时不能把用户彻底锁死 —— 只要助手在跑，且最近 1 秒内是
+      // 「非注入」的真实硬件点击（注入事件会被 LL 钩子标成 injected），也算数。
+      const hid = runtime.hid;
+      const recentReal =
+        hid &&
+        hid.status === 'running' &&
+        hid.lastClick &&
+        hid.lastClick.injected === false &&
+        Date.now() - hid.lastClick.at <= 1000;
+      if (trust !== 'granted' && !recentReal) {
         throw new ActionError(
           trust === 'denied'
             ? '这次点击不是来自被信任的鼠标（或助手没运行），不计入'
