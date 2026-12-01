@@ -214,12 +214,22 @@ check('落盘回调收到归一后的英文 key', savedModes.length === 1 && sav
 check('state 里带三档与中文名', Array.isArray(switched.state.security.modes) &&
   switched.state.security.labels.on === '开启');
 
-const backToOff = await handleAction(stubCtx, switchRuntime, {
+// v0.9.3：未知档位会被收敛成 off，而 on → off 属于「降级」，必须先弹确认
+const downgrade = await handleAction(stubCtx, switchRuntime, {
   action: 'set_security_mode',
   sessionId: 'sess-test',
   payload: { mode: '随便什么' }
 });
-check('未知档位收敛为 off', backToOff.mode === 'off' && switchRuntime.security.mode === 'off');
+check('未知档位按 off 处理 → 走降级确认', downgrade.code === 'grid-ui/needs-approval' &&
+  downgrade.approval && switchRuntime.security.mode === 'on');
+const downgradeId = downgrade.approval && downgrade.approval.id;
+const downgradeDone = await handleAction(stubCtx, switchRuntime, {
+  action: 'approve',
+  sessionId: 'sess-test',
+  payload: { id: downgradeId, allow: true }
+});
+check('确认之后才真的降级到 off', switchRuntime.security.mode === 'off' &&
+  downgradeDone.approved === true);
 
 console.log('\n[9] set_trusted_devices 信任鼠标白名单');
 const trustRuntime = runtimeFor('auto');
@@ -441,6 +451,160 @@ const clearedPw = await handleAction(stubCtx, pwRuntime2, {
   payload: { current: 'abc' }
 });
 check('原密码正确 → 关闭成功', clearedPw.ok === true && clearedPw.state.security.passwordSet === false);
+
+console.log('\n[12] 降级到「关闭」必须确认（v0.9.3）');
+
+// 升级（off → on）不需要确认
+const upRuntime = runtimeFor('off');
+upRuntime.persistSecurityMode = () => Promise.resolve();
+const up = await handleAction(stubCtx, upRuntime, {
+  action: 'set_security_mode',
+  sessionId: 'sess-test',
+  payload: { mode: '开启' }
+});
+check('off → on 直接生效', up.ok === true && upRuntime.security.mode === 'on');
+
+// on → off 必须确认，而且不能靠鼠标手势快进
+let fastPath = 'unknown';
+try {
+  fastPath = await handleAction(stubCtx, upRuntime, {
+    action: 'set_security_mode',
+    sessionId: 'sess-test',
+    payload: { mode: '关闭' },
+    gestureAt: now,
+    payloadTrust: 'granted'
+  });
+} catch (error) {
+  fastPath = error && error.code ? error.code : 'threw';
+}
+check('on → off 被拦下弹确认', fastPath && fastPath.code === 'grid-ui/needs-approval' &&
+  upRuntime.security.mode === 'on');
+check('确认卡片文案说明降级后果', String(fastPath.error).includes('降级'));
+const downId = fastPath.approval && fastPath.approval.id;
+check('审批里记的是 set_security_mode', fastPath.approval && fastPath.approval.action === 'set_security_mode');
+
+// 设了密码之后：不填密码点允许不放行
+const lockRuntime = runtimeFor('auto');
+lockRuntime.persistSecurityMode = () => Promise.resolve();
+lockRuntime.persistPassword = () => Promise.resolve();
+lockRuntime.trustedDevices = ['046D:C534'];
+lockRuntime.hid = {
+  status: 'running',
+  lastClick: { label: '046D:C534', injected: false, at: Date.now() },
+  snapshot() {
+    return { status: this.status, reason: null, devices: [], lastClick: this.lastClick, recent: [] };
+  },
+  trustedClickWithin() {
+    return this.status === 'running';
+  }
+};
+await handleAction(stubCtx, lockRuntime, {
+  action: 'set_password',
+  sessionId: 'sess-test',
+  payload: { password: 'pw123' }
+});
+const locked = await handleAction(stubCtx, lockRuntime, {
+  action: 'set_security_mode',
+  sessionId: 'sess-test',
+  payload: { mode: 'off' }
+});
+check('自动检测档降到关闭也要确认', locked.code === 'grid-ui/needs-approval' &&
+  lockRuntime.security.mode === 'auto');
+let noPwDowngrade = '';
+try {
+  await handleAction(stubCtx, lockRuntime, {
+    action: 'approve',
+    sessionId: 'sess-test',
+    payload: { id: locked.approval.id, allow: true }
+  });
+} catch (error) {
+  noPwDowngrade = error && error.code ? error.code : 'unknown';
+}
+check('降级确认不填密码 → 被拒', noPwDowngrade === 'grid-ui/bad-password' &&
+  lockRuntime.security.mode === 'auto');
+const withPw = await handleAction(stubCtx, lockRuntime, {
+  action: 'approve',
+  sessionId: 'sess-test',
+  payload: { id: locked.approval.id, allow: true, password: 'pw123' }
+});
+check('填对密码确认后才降到 off', withPw.approved === true && lockRuntime.security.mode === 'off');
+
+console.log('\n[13] 改「信任的鼠标」要审批密码（v0.9.4）');
+
+const devRuntime = runtimeFor('auto');
+devRuntime.persistPassword = () => Promise.resolve();
+devRuntime.persistTrustedDevices = (ids) => {
+  devRuntime.trustedDevices = ids.slice();
+  return Promise.resolve();
+};
+devRuntime.hid = {
+  status: 'running',
+  lastClick: null,
+  snapshot() {
+    return { status: this.status, reason: null, devices: [], lastClick: null, recent: [] };
+  },
+  trustedClickWithin() {
+    return this.status === 'running';
+  }
+};
+
+// 没设密码时照旧可以直接改
+const noPwYet = await handleAction(stubCtx, devRuntime, {
+  action: 'set_trusted_devices',
+  sessionId: 'sess-test',
+  payload: { ids: ['A'] }
+});
+check('没设密码时可以直接改', noPwYet.ok === true && devRuntime.trustedDevices[0] === 'A');
+
+await handleAction(stubCtx, devRuntime, {
+  action: 'set_password',
+  sessionId: 'sess-test',
+  payload: { password: 'guard' }
+});
+
+let devNoPw = '';
+try {
+  await handleAction(stubCtx, devRuntime, {
+    action: 'set_trusted_devices',
+    sessionId: 'sess-test',
+    payload: { ids: ['B'] }
+  });
+} catch (error) {
+  devNoPw = error && error.code ? error.code : 'unknown';
+}
+check('设了密码后不带密码被拒', devNoPw === 'grid-ui/bad-password' && devRuntime.trustedDevices[0] === 'A');
+
+let devWrongPw = '';
+try {
+  await handleAction(stubCtx, devRuntime, {
+    action: 'set_trusted_devices',
+    sessionId: 'sess-test',
+    payload: { ids: ['B'], password: 'nope' }
+  });
+} catch (error) {
+  devWrongPw = error && error.code ? error.code : 'unknown';
+}
+check('密码错也被拒', devWrongPw === 'grid-ui/bad-password' && devRuntime.trustedDevices[0] === 'A');
+
+const devOk = await handleAction(stubCtx, devRuntime, {
+  action: 'set_trusted_devices',
+  sessionId: 'sess-test',
+  payload: { ids: ['B'], password: 'guard' }
+});
+check('密码正确才换掉信任鼠标', devOk.ok === true && devRuntime.trustedDevices[0] === 'B');
+
+// 清空白名单同样要密码（否则等于把自动检测废掉）
+let clearNoPw = '';
+try {
+  await handleAction(stubCtx, devRuntime, {
+    action: 'set_trusted_devices',
+    sessionId: 'sess-test',
+    payload: { ids: [] }
+  });
+} catch (error) {
+  clearNoPw = error && error.code ? error.code : 'unknown';
+}
+check('清空白名单也要密码', clearNoPw === 'grid-ui/bad-password' && devRuntime.trustedDevices[0] === 'B');
 
 console.log('');
 if (failures === 0) {

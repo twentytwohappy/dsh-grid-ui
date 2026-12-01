@@ -502,6 +502,39 @@ export async function handleAction(ctx, runtime, body) {
     return { ...executed, approved: true, approval: { id: entry.id, label: entry.label } };
   }
 
+  /**
+   * v0.9.3：从「自动检测 / 开启」降级到「关闭」一律要人确认。
+   * 这一步不能用鼠标手势快进、也不看档位 —— 否则页面只要先点一下鼠标就能把
+   * 自己的护栏拆掉。设了审批密码时，确认卡片里还要输密码（approve 分支负责校验）。
+   */
+  if (action === 'set_security_mode') {
+    const guard = runtime.security;
+    if (guard && guard.mode !== 'off' && normalizeMode(payload.mode) === 'off') {
+      const { approval } = guard.request('set_security_mode', {
+        payload: { mode: 'off' },
+        sessionId
+      });
+      return {
+        ok: false,
+        code: 'grid-ui/needs-approval',
+        error: `需要你确认：${approval.label}`,
+        approval,
+        state: await buildState(ctx, runtime, sessionId)
+      };
+    }
+  }
+
+  /**
+   * v0.9.4：设了审批密码时，改「信任的鼠标」也要密码。
+   * 否则页面可以先把自己换成一只「信任鼠标」（或清空白名单），让自动检测档形同虚设。
+   */
+  if (action === 'set_trusted_devices') {
+    const guard = runtime.security;
+    if (guard && guard.passwordSet && !guard.checkPassword(payload.password)) {
+      throw new ActionError('修改信任的鼠标需要审批密码（或密码不对）', 'grid-ui/bad-password');
+    }
+  }
+
   // 受保护的动作：按档位决定直接放行还是挂起等确认
   if (GUARDED_ACTIONS.includes(action)) {
     const guard = runtime.security;

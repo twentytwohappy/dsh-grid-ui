@@ -83,6 +83,11 @@ export function describeAction(action, payload) {
       return `把思考强度调到「${String(body.level ?? '')}」`;
     case 'set_model':
       return `切换模型到「${String(body.provider ?? '')} / ${String(body.model ?? '')}」`;
+    case 'set_security_mode': {
+      const target = normalizeMode(body.mode);
+      if (target === 'off') return '把安全审批降级到「关闭」（之后页面改模型/强度/权限不再询问）';
+      return `把安全审批档位切到「${SECURITY_MODE_LABELS[target]}」`;
+    }
     default:
       return `执行 ${String(action)}`;
   }
@@ -202,6 +207,38 @@ export class SecurityGuard {
     for (const [id, entry] of this.#pending) {
       if (now - entry.at > APPROVAL_TTL_MS) this.#pending.delete(id);
     }
+  }
+
+  /**
+   * 无条件挂起一条请求（v0.9.3）：给「把安全审批降级到关闭」这类
+   * 不能靠鼠标手势快进的危险操作使用 —— 不管哪个档位，都要人来点「允许」。
+   * @param {string} action
+   * @param {{ payload?: object, sessionId?: string, label?: string }} [request]
+   * @returns {{ verdict: 'pending', approval: object }}
+   */
+  request(action, request = {}) {
+    const now = this.#now();
+    this.prune(now);
+    const payload = request.payload && typeof request.payload === 'object' ? request.payload : {};
+    const signature = `${action}|${JSON.stringify(payload)}`;
+    for (const entry of this.#pending.values()) {
+      if (entry.signature === signature) return { verdict: 'pending', approval: this.#view(entry) };
+    }
+    if (this.#pending.size >= MAX_PENDING) {
+      const oldest = [...this.#pending.values()].sort((a, b) => a.at - b.at)[0];
+      if (oldest) this.#pending.delete(oldest.id);
+    }
+    const entry = {
+      id: nextApprovalId(),
+      action,
+      payload,
+      signature,
+      label: typeof request.label === 'string' && request.label !== '' ? request.label : describeAction(action, payload),
+      sessionId: typeof request.sessionId === 'string' ? request.sessionId : undefined,
+      at: now
+    };
+    this.#pending.set(entry.id, entry);
+    return { verdict: 'pending', approval: this.#view(entry) };
   }
 
   /**

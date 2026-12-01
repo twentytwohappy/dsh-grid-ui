@@ -1656,6 +1656,10 @@
           '</option>';
       }
       html += '</select></label>';
+      if (security.passwordSet) {
+        html +=
+          '<input type="password" class="dshgu-pw-input" id="dshgu-device-pw" autocomplete="off" placeholder="改信任的鼠标需要审批密码" />';
+      }
       if (devices.length === 0) {
         html += '<div class="dshgu-settings-hint">还没看到鼠标设备 —— 动一下鼠标再看，或点下面的按钮重试。</div>';
       }
@@ -1709,13 +1713,23 @@
 
   async function chooseTrustedDevice(id) {
     var ids = id ? [id] : [];
+    var pwInput = settingsEl ? settingsEl.querySelector('#dshgu-device-pw') : null;
+    var password = pwInput ? pwInput.value : '';
     try {
-      var result = await postAction('set_trusted_devices', { ids: ids });
+      var result = await postAction('set_trusted_devices', { ids: ids, password: password });
       adoptActionResult(result);
+      if (pwInput) pwInput.value = '';
       syncSettings();
       toast(id ? '已信任这只鼠标' : '已设为不限制鼠标');
     } catch (error) {
-      toast(error && error.message ? error.message : String(error));
+      var message = error && error.message ? error.message : String(error);
+      if (error && error.code === 'grid-ui/bad-password' && pwInput) {
+        // 密码不对：把下拉框恢复成原来的选择，别让用户以为已经换了
+        pwInput.value = '';
+        pwInput.focus();
+        syncSettings();
+      }
+      toast(message);
     }
   }
 
