@@ -261,6 +261,30 @@ try {
 }
 check('无白名单 + 新鲜手势 → 闸门放行', gestureOutcome === 'gate-passed');
 
+console.log('\n[10] start_hid 手动启动鼠标助手（v0.9.1）');
+const hidRuntime = runtimeFor('auto');
+const fakeHid = {
+  status: 'idle',
+  reason: null,
+  lastClick: null,
+  start() {
+    this.status = 'running';
+    return this.status;
+  },
+  snapshot() {
+    return { status: this.status, reason: this.reason, devices: [], lastClick: null, recent: [] };
+  }
+};
+hidRuntime.hid = fakeHid;
+const started = await handleAction(stubCtx, hidRuntime, {
+  action: 'start_hid',
+  sessionId: 'sess-test',
+  payload: {}
+});
+check('start_hid 把助手拉起来', fakeHid.status === 'running');
+check('返回值带回助手状态', started.ok === true && started.hid && started.hid.status === 'running');
+check('state.security.hid 同步', started.state.security.hid.status === 'running');
+
 console.log('');
 if (failures === 0) {
   console.log('全部通过 ✅');

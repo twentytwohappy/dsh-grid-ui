@@ -598,6 +598,23 @@ async function dispatchAction(ctx, runtime, body) {
      * 设置「信任的鼠标」（v0.9.0）：ids 是 HID 设备路径，空数组 = 不限制设备。
      * 只写设置，不碰审批档位；写盘后把最新 state 返回给客户端。
      */
+    /**
+     * 手动启动鼠标助手（v0.9.1）：设置面板上的「启动鼠标助手」按钮调这个。
+     * 助手是懒启动的，之前只有访问 /hid 才会拉起，界面上没法主动触发。
+     */
+    case 'start_hid': {
+      const hid = runtime.hid;
+      if (!hid) throw new ActionError('鼠标助手未初始化', 'grid-ui/no-hid');
+      if (hid.status === 'idle' || hid.status === 'stopped' || hid.status === 'unavailable') {
+        hid.start();
+      }
+      return {
+        ok: true,
+        hid: { status: hid.status, reason: hid.reason || null },
+        state: await buildState(ctx, runtime, sessionId)
+      };
+    }
+
     case 'set_trusted_devices': {
       const raw = Array.isArray(payload.ids) ? payload.ids : [];
       const ids = raw.filter((id) => typeof id === 'string' && id.trim() !== '').map((id) => id.trim());

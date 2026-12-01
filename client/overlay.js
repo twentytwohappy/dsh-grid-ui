@@ -1194,6 +1194,9 @@
 
     updateBallLabel();
 
+    // 设置面板开着的时候，跟着轮询刷新助手状态与设备列表
+    if (settingsEl) syncSettings();
+
     // 首次出现窗口时自动进入自定义模式（用户从未手动切换过的情况下），
     // 否则 AI 创建窗口后用户会“什么都看不到”。自动切换不写偏好（persist=false），
     // 免得把用户手动选过的「原版模式」覆盖掉。
@@ -1569,8 +1572,8 @@
   }
 
   /**
-   * 「信任的鼠标」列表（v0.9.0）：勾上的设备才算数，自动检测档只认它们的真实点击。
-   * 助手没跑起来时只显示原因，不让用户白勾。
+   * 「信任的鼠标」（v0.9.1）：一个「启动鼠标助手」按钮 + 一个下拉菜单选信任的鼠标。
+   * 助手没跑起来时只给按钮和原因，不抛一堆空列表让用户猜。
    */
   function renderDevices() {
     if (!settingsEl) return;
@@ -1581,38 +1584,58 @@
       box.innerHTML = '<div class="dshgu-settings-hint">这一版 DSH 没有提供安全审批状态。</div>';
       return;
     }
+    // 别在用户正操作下拉菜单时重绘，否则选到一半会被刷掉
+    if (box.contains(document.activeElement) && document.activeElement !== document.body) return;
+
     var hid = security.hid || {};
     var devices = Array.isArray(security.devices) ? security.devices : [];
     var trusted = Array.isArray(security.trusted) ? security.trusted : [];
+    var running = hid.status === 'running';
     var html = '';
 
-    if (hid.status !== 'running') {
-      var why = hid.status === 'unavailable' ? '鼠标助手不可用：' + (hid.reason || '未知原因') : '鼠标助手还没启动（点一下这里等它起来）';
+    if (!running) {
+      var why =
+        hid.status === 'unavailable'
+          ? '鼠标助手不可用：' + (hid.reason || '未知原因')
+          : hid.status === 'starting'
+            ? '鼠标助手正在启动…'
+            : '鼠标助手没在运行，看不到鼠标设备。';
       html += '<div class="dshgu-settings-hint dshgu-settings-warn">' + escapeText(why) + '</div>';
-    } else if (devices.length === 0) {
-      html += '<div class="dshgu-settings-hint">还没看到鼠标设备。</div>';
+      html +=
+        '<button type="button" class="dshgu-device-start" id="dshgu-hid-start">' +
+        (hid.status === 'starting' ? '启动中…' : '启动鼠标助手') +
+        '</button>';
     } else {
+      html += '<div class="dshgu-settings-hint">鼠标助手：运行中 · 已识别 ' + devices.length + ' 个鼠标</div>';
+      var current = trusted.length > 0 ? trusted[0] : '';
+      html += '<label class="dshgu-device-pick">信任的鼠标';
+      html += '<select id="dshgu-device-select">';
+      html += '<option value=""' + (current === '' ? ' selected' : '') + '>不限制（任何鼠标都算）</option>';
       for (var i = 0; i < devices.length; i += 1) {
         var device = devices[i];
-        var on = trusted.indexOf(device.id) >= 0;
-        html +=
-          '<button type="button" class="dshgu-device" data-device="' +
-          escapeAttr(device.id) +
-          '">' +
-          '<span class="dshgu-device-mark">' +
-          (on ? '☑' : '☐') +
-          '</span>' +
-          '<span class="dshgu-device-text"><b>' +
-          escapeText(device.label) +
-          '</b><i>点击 ' +
+        var label =
+          device.label +
+          '（点击 ' +
           String(device.clicks || 0) +
           ' 次' +
           (device.lastAgoMs === null || device.lastAgoMs === undefined
             ? ''
             : ' · 最近 ' + Math.round(device.lastAgoMs / 100) / 10 + 's 前') +
-          '</i></span>' +
-          '</button>';
+          '）';
+        html +=
+          '<option value="' +
+          escapeAttr(device.id) +
+          '"' +
+          (current === device.id ? ' selected' : '') +
+          '>' +
+          escapeText(label) +
+          '</option>';
       }
+      html += '</select></label>';
+      if (devices.length === 0) {
+        html += '<div class="dshgu-settings-hint">还没看到鼠标设备 —— 动一下鼠标再看，或点下面的按钮重试。</div>';
+      }
+      html += '<button type="button" class="dshgu-device-start" id="dshgu-hid-restart">重新启动助手</button>';
     }
 
     var last = security.lastClick;
@@ -1623,33 +1646,50 @@
         (last.injected ? '（脚本注入 · 不算数）' : '（真实点击）') +
         '</div>';
     }
-    if (trusted.length > 0) {
-      html += '<div class="dshgu-settings-hint">只认已勾选设备的真实点击；别的鼠标点了不算。</div>';
-    } else {
-      html += '<div class="dshgu-settings-hint">没勾任何设备时，自动检测沿用浏览器里的点击判断。</div>';
-    }
+    html +=
+      '<div class="dshgu-settings-hint">' +
+      (trusted.length > 0
+        ? '自动检测只认这只鼠标的硬件点击；别的鼠标点了不算。'
+        : '没选鼠标时，自动检测沿用浏览器里的点击判断。') +
+      '</div>';
 
+    if (box.__sig === html) return;
+    box.__sig = html;
     box.innerHTML = html;
-    var items = box.querySelectorAll('.dshgu-device');
-    for (var j = 0; j < items.length; j += 1) {
-      items[j].addEventListener('click', function (event) {
-        var id = event.currentTarget.getAttribute('data-device');
-        void toggleTrustedDevice(id);
+
+    var startBtn = box.querySelector('#dshgu-hid-start') || box.querySelector('#dshgu-hid-restart');
+    if (startBtn) {
+      startBtn.addEventListener('click', function () {
+        void startHidHelper();
+      });
+    }
+    var select = box.querySelector('#dshgu-device-select');
+    if (select) {
+      select.addEventListener('change', function (event) {
+        void chooseTrustedDevice(event.currentTarget.value);
       });
     }
   }
 
-  async function toggleTrustedDevice(id) {
-    var security = currentSecurity();
-    var trusted = security && Array.isArray(security.trusted) ? security.trusted.slice() : [];
-    var index = trusted.indexOf(id);
-    if (index >= 0) trusted.splice(index, 1);
-    else trusted.push(id);
+  async function startHidHelper() {
     try {
-      var result = await postAction('set_trusted_devices', { ids: trusted });
+      var result = await postAction('start_hid', {});
+      adoptActionResult(result);
+      var fresh = currentSecurity();
+      toast(fresh && fresh.hid && fresh.hid.status === 'running' ? '鼠标助手已启动' : '正在启动鼠标助手…');
+      syncSettings();
+    } catch (error) {
+      toast(error && error.message ? error.message : String(error));
+    }
+  }
+
+  async function chooseTrustedDevice(id) {
+    var ids = id ? [id] : [];
+    try {
+      var result = await postAction('set_trusted_devices', { ids: ids });
       adoptActionResult(result);
       syncSettings();
-      toast(trusted.indexOf(id) >= 0 ? '已信任该鼠标' : '已取消信任');
+      toast(id ? '已信任这只鼠标' : '已设为不限制鼠标');
     } catch (error) {
       toast(error && error.message ? error.message : String(error));
     }
