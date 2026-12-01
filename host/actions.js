@@ -24,7 +24,7 @@
  */
 
 import { captureRegion } from './electron.js';
-import { GUARDED_ACTIONS, GESTURE_WINDOW_MS as GESTURE_WINDOW_MS_HID, SECURITY_MODE_LABELS, SECURITY_MODES, describeAction, normalizeMode } from './security.js';
+import { GUARDED_ACTIONS, GESTURE_WINDOW_MS as GESTURE_WINDOW_MS_HID, RECOVERY_CLICKS, SECURITY_MODE_LABELS, SECURITY_MODES, describeAction, normalizeMode } from './security.js';
 
 /** reasoning effort 的基础约束（真实可用值来自模型的 efforts 目录） */
 const EFFORT_PATTERN = /^[A-Za-z0-9_.-]{1,32}$/;
@@ -336,7 +336,11 @@ export async function buildState(ctx, runtime, sessionId) {
                 injected: runtime.hid.lastClick.injected,
                 agoMs: Date.now() - runtime.hid.lastClick.at
               }
-            : null
+            : null,
+          // v0.9.2：审批密码状态（明文与散列都不出 Host）
+          passwordSet: Boolean(runtime.security.passwordSet),
+          recoveryClicks: runtime.security.recoveryClicks,
+          recoveryNeed: RECOVERY_CLICKS
         }
       : null,
     // 供 AI 生成的页面做能力探测：v0.4 起覆盖「会话 / 模型 / 权限 / 消息 / 画布 / 面板」
@@ -484,6 +488,12 @@ export async function handleAction(ctx, runtime, body) {
     if (!entry) {
       throw new ActionError('这条审批请求已过期或被处理过了', 'grid-ui/unknown-approval');
     }
+    // v0.9.2：设了审批密码时，必须带上正确密码才真的放行（先校验再 take 更稳，
+    // 但 take 之后再校验也可以 —— 密码不对时把条目放回去，避免一次手滑就丢掉请求）
+    if (guard.passwordSet && !guard.checkPassword(payload.password)) {
+      guard.restore(entry);
+      throw new ActionError('审批密码不对（或没填），这次不放行', 'grid-ui/bad-password');
+    }
     const executed = await dispatchAction(ctx, runtime, {
       sessionId: entry.sessionId || sessionId,
       action: entry.action,
@@ -602,6 +612,67 @@ async function dispatchAction(ctx, runtime, body) {
      * 手动启动鼠标助手（v0.9.1）：设置面板上的「启动鼠标助手」按钮调这个。
      * 助手是懒启动的，之前只有访问 /hid 才会拉起，界面上没法主动触发。
      */
+    /**
+     * 审批密码（v0.9.2）：设置 / 修改都要带原密码，关闭也要带原密码。
+     * 忘记密码走 recovery_click（10 次信任鼠标点击），不进这两个分支。
+     */
+    case 'set_password': {
+      const guard = runtime.security;
+      if (!guard) throw new ActionError('当前没有启用安全审批', 'grid-ui/no-security');
+      const next = typeof payload.password === 'string' ? payload.password : '';
+      if (next.trim() === '') {
+        throw new ActionError('密码不能为空（要取消密码请用「关闭密码」）', 'grid-ui/bad-password');
+      }
+      if (guard.passwordSet && !guard.checkPassword(payload.current)) {
+        throw new ActionError('原密码不对', 'grid-ui/bad-password');
+      }
+      guard.setPassword(next);
+      if (typeof runtime.persistPassword === 'function') await runtime.persistPassword();
+      return { ok: true, passwordSet: true, state: await buildState(ctx, runtime, sessionId) };
+    }
+
+    case 'clear_password': {
+      const guard = runtime.security;
+      if (!guard) throw new ActionError('当前没有启用安全审批', 'grid-ui/no-security');
+      if (guard.passwordSet && !guard.checkPassword(payload.current)) {
+        throw new ActionError('密码不对，关不掉', 'grid-ui/bad-password');
+      }
+      guard.clearPassword();
+      if (typeof runtime.persistPassword === 'function') await runtime.persistPassword();
+      return { ok: true, passwordSet: false, state: await buildState(ctx, runtime, sessionId) };
+    }
+
+    /**
+     * 忘记密码：只认「信任的鼠标」的真实点击，点满 RECOVERY_CLICKS 次就清掉密码。
+     * 页面脚本、别的鼠标、注入事件都不算 —— 这就是「AI 自己点十下」也过不去的原因。
+     */
+    case 'recovery_click': {
+      const guard = runtime.security;
+      if (!guard) throw new ActionError('当前没有启用安全审批', 'grid-ui/no-security');
+      if (!guard.passwordSet) {
+        return { ok: true, cleared: false, clicks: 0, need: RECOVERY_CLICKS, state: await buildState(ctx, runtime, sessionId) };
+      }
+      const trust = hardwareTrustOf(runtime);
+      if (trust !== 'granted') {
+        throw new ActionError(
+          trust === 'denied'
+            ? '这次点击不是来自被信任的鼠标（或助手没运行），不计入'
+            : '先把鼠标助手启动、并在设置里选中一只「信任的鼠标」',
+          'grid-ui/not-trusted-click'
+        );
+      }
+      const result = guard.noteRecoveryClick();
+      if (result.cleared && typeof runtime.persistPassword === 'function') await runtime.persistPassword();
+      return {
+        ok: true,
+        clicks: result.clicks,
+        need: result.need,
+        cleared: result.cleared,
+        passwordSet: guard.passwordSet,
+        state: await buildState(ctx, runtime, sessionId)
+      };
+    }
+
     case 'start_hid': {
       const hid = runtime.hid;
       if (!hid) throw new ActionError('鼠标助手未初始化', 'grid-ui/no-hid');

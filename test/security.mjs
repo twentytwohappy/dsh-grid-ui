@@ -285,6 +285,163 @@ check('start_hid 把助手拉起来', fakeHid.status === 'running');
 check('返回值带回助手状态', started.ok === true && started.hid && started.hid.status === 'running');
 check('state.security.hid 同步', started.state.security.hid.status === 'running');
 
+console.log('\n[11] 审批密码（v0.9.2）');
+const pwRuntime = runtimeFor('on');
+const pwSaves = [];
+pwRuntime.persistPassword = () => {
+  pwSaves.push(pwRuntime.security.passwordRecord);
+  return Promise.resolve();
+};
+pwRuntime.hid = {
+  status: 'running',
+  lastClick: { label: '046D:C534', injected: false, at: Date.now() },
+  snapshot() {
+    return { status: this.status, reason: null, devices: [], lastClick: this.lastClick, recent: [] };
+  },
+  trustedClickWithin() {
+    return this.status === 'running';
+  }
+};
+pwRuntime.trustedDevices = [];
+
+const enablePw = await handleAction(stubCtx, pwRuntime, {
+  action: 'set_password',
+  sessionId: 'sess-test',
+  payload: { password: 'open-sesame' }
+});
+check('首次设密码不需要原密码', enablePw.ok === true && enablePw.state.security.passwordSet === true);
+check('密码散列已写盘', pwSaves.length === 1 && pwSaves[0].hash.length === 64 && pwSaves[0].salt.length === 32);
+check('state 里只暴露「设过密码」，不带散列', !JSON.stringify(enablePw.state.security).includes(pwSaves[0].hash));
+
+let emptyRejected = '';
+try {
+  await handleAction(stubCtx, pwRuntime, { action: 'set_password', sessionId: 'sess-test', payload: { password: '  ' } });
+} catch (error) {
+  emptyRejected = error && error.code ? error.code : 'unknown';
+}
+check('空密码被拒绝', emptyRejected === 'grid-ui/bad-password');
+
+let changeWrong = '';
+try {
+  await handleAction(stubCtx, pwRuntime, {
+    action: 'set_password',
+    sessionId: 'sess-test',
+    payload: { current: 'nope', password: 'another' }
+  });
+} catch (error) {
+  changeWrong = error && error.code ? error.code : 'unknown';
+}
+check('改密码要原密码（错的原密码被拒）', changeWrong === 'grid-ui/bad-password');
+const changed = await handleAction(stubCtx, pwRuntime, {
+  action: 'set_password',
+  sessionId: 'sess-test',
+  payload: { current: 'open-sesame', password: 'second' }
+});
+check('原密码正确时可以改', changed.ok === true && pwRuntime.security.checkPassword('second') === true);
+check('旧密码失效', pwRuntime.security.checkPassword('open-sesame') === false);
+
+// 审批放行必须带密码
+const pendRuntime = pwRuntime;
+let pendingResult;
+try {
+  pendingResult = await handleAction(stubCtx, pendRuntime, {
+    action: 'set_permission',
+    sessionId: 'sess-test',
+    payload: { preset: 'workspace-write' }
+  });
+} catch (error) {
+  pendingResult = { threw: error && error.code };
+}
+check('on 档拦下请求', pendingResult && pendingResult.code === 'grid-ui/needs-approval');
+const approvalId = pendingResult.approval && pendingResult.approval.id;
+
+let approveNoPw = '';
+try {
+  await handleAction(stubCtx, pendRuntime, {
+    action: 'approve',
+    sessionId: 'sess-test',
+    payload: { id: approvalId, allow: true }
+  });
+} catch (error) {
+  approveNoPw = error && error.code ? error.code : 'unknown';
+}
+check('不带密码点允许 → 被拒', approveNoPw === 'grid-ui/bad-password');
+let stillPending = false;
+try {
+  const snapshot = await handleAction(stubCtx, pendRuntime, { action: 'get_state', sessionId: 'sess-test', payload: {} });
+  const sec = snapshot.security || (snapshot.state && snapshot.state.security) || null;
+  stillPending = Boolean(sec && Array.isArray(sec.pending) && sec.pending.some((item) => item.id === approvalId));
+} catch (error) {
+  stillPending = false;
+}
+check('密码错时请求仍留在待审批里', stillPending === true);
+
+let approveWrongPw = '';
+try {
+  await handleAction(stubCtx, pendRuntime, {
+    action: 'approve',
+    sessionId: 'sess-test',
+    payload: { id: approvalId, allow: true, password: 'wrong' }
+  });
+} catch (error) {
+  approveWrongPw = error && error.code ? error.code : 'unknown';
+}
+check('密码错 → 被拒', approveWrongPw === 'grid-ui/bad-password');
+
+let approveRight = 'unknown';
+try {
+  const done = await handleAction(stubCtx, pendRuntime, {
+    action: 'approve',
+    sessionId: 'sess-test',
+    payload: { id: approvalId, allow: true, password: 'second' }
+  });
+  approveRight = done && done.approved === true ? 'approved' : 'not-approved';
+} catch (error) {
+  // 放行后会真正执行 set_permission，stub 里可能报「没权限预设」，这里允许
+  approveRight = error && error.code && error.code !== 'grid-ui/bad-password' ? 'executed' : 'blocked';
+}
+check('密码正确 → 放行执行', approveRight === 'approved' || approveRight === 'executed');
+
+// 忘记密码：只认信任鼠标的真实点击
+let recoveryUntrusted = '';
+try {
+  await handleAction(stubCtx, pwRuntime, { action: 'recovery_click', sessionId: 'sess-test', payload: {} });
+} catch (error) {
+  recoveryUntrusted = error && error.code ? error.code : 'unknown';
+}
+check('没配信任鼠标 → 恢复点击不算', recoveryUntrusted === 'grid-ui/not-trusted-click');
+
+pwRuntime.trustedDevices = ['046D:C534'];
+const recState = pwRuntime.hid;
+recState.lastClick = { label: '046D:C534', injected: false, at: Date.now() };
+let firstClick = null;
+for (let i = 0; i < 9; i += 1) {
+  recState.lastClick = { label: '046D:C534', injected: false, at: Date.now() };
+  firstClick = await handleAction(stubCtx, pwRuntime, { action: 'recovery_click', sessionId: 'sess-test', payload: {} });
+}
+check('前 9 次不清除', firstClick.cleared === false && firstClick.clicks === 9);
+recState.lastClick = { label: '046D:C534', injected: false, at: Date.now() };
+const tenth = await handleAction(stubCtx, pwRuntime, { action: 'recovery_click', sessionId: 'sess-test', payload: {} });
+check('第 10 次清掉密码', tenth.cleared === true && pwRuntime.security.passwordSet === false);
+
+// 关闭密码要原密码
+const pwRuntime2 = runtimeFor('on');
+pwRuntime2.persistPassword = () => Promise.resolve();
+await handleAction(stubCtx, pwRuntime2, { action: 'set_password', sessionId: 'sess-test', payload: { password: 'abc' } });
+let clearWrong = '';
+try {
+  await handleAction(stubCtx, pwRuntime2, { action: 'clear_password', sessionId: 'sess-test', payload: { current: 'x' } });
+} catch (error) {
+  clearWrong = error && error.code ? error.code : 'unknown';
+}
+check('关闭密码要原密码', clearWrong === 'grid-ui/bad-password');
+const clearedPw = await handleAction(stubCtx, pwRuntime2, {
+  action: 'clear_password',
+  sessionId: 'sess-test',
+  payload: { current: 'abc' }
+});
+check('原密码正确 → 关闭成功', clearedPw.ok === true && clearedPw.state.security.passwordSet === false);
+
 console.log('');
 if (failures === 0) {
   console.log('全部通过 ✅');

@@ -1,6 +1,6 @@
 {
   "name": "dsh-grid-ui",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "DSH 自定义 UI 插件：在界面上覆盖 200x200 逻辑网格，由 AI 通过工具在指定格点区域渲染任意可交互 HTML 页面。",
   "keywords": [
     "dsh",

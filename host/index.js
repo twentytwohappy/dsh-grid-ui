@@ -362,14 +362,22 @@ function attachPersistence(ctx, registry, runtime) {
         if (stored && Array.isArray(stored.trustedDevices)) {
           runtime.trustedDevices = stored.trustedDevices.filter((id) => typeof id === 'string' && id);
         }
+        if (stored && runtime.security && (stored.passwordHash || stored.passwordSalt)) {
+          runtime.security.restorePassword(stored.passwordSalt || '', stored.passwordHash || '');
+        }
+        const writeSettings = () =>
+          tables.settings.put(
+            SETTINGS_RECORD_KEY,
+            settingsToRecord(
+              runtime.security.mode,
+              runtime.trustedDevices || [],
+              runtime.security.passwordRecord || {}
+            )
+          );
         runtime.persistSecurityMode = (mode) => {
           try {
-            return Promise.resolve(
-              tables.settings.put(
-                SETTINGS_RECORD_KEY,
-                settingsToRecord(normalizeMode(mode), runtime.trustedDevices || [])
-              )
-            );
+            runtime.security.setMode(normalizeMode(mode));
+            return Promise.resolve(writeSettings());
           } catch (error) {
             return Promise.resolve();
           }
@@ -377,12 +385,14 @@ function attachPersistence(ctx, registry, runtime) {
         runtime.persistTrustedDevices = (ids) => {
           runtime.trustedDevices = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id) : [];
           try {
-            return Promise.resolve(
-              tables.settings.put(
-                SETTINGS_RECORD_KEY,
-                settingsToRecord(runtime.security.mode, runtime.trustedDevices)
-              )
-            );
+            return Promise.resolve(writeSettings());
+          } catch (error) {
+            return Promise.resolve();
+          }
+        };
+        runtime.persistPassword = () => {
+          try {
+            return Promise.resolve(writeSettings());
           } catch (error) {
             return Promise.resolve();
           }

@@ -1469,6 +1469,9 @@
       approvalEl.innerHTML =
         '<div class="dshgu-approval-title">安全审批</div>' +
         '<div class="dshgu-approval-body"></div>' +
+        '<div class="dshgu-approval-pw" hidden>' +
+        '<input type="password" class="dshgu-approval-input" autocomplete="off" placeholder="审批密码（没设置密码就不用填）" />' +
+        '</div>' +
         '<div class="dshgu-approval-actions">' +
         '<button type="button" class="dshgu-approval-deny">拒绝</button>' +
         '<button type="button" class="dshgu-approval-allow">允许</button>' +
@@ -1484,13 +1487,18 @@
     }
     var body = approvalEl.querySelector('.dshgu-approval-body');
     if (body) body.textContent = first.label || first.action || '插件请求更改 DSH 设置';
+    var securityState = ui.serverState && ui.serverState.security ? ui.serverState.security : null;
+    var pwBox = approvalEl.querySelector('.dshgu-approval-pw');
+    if (pwBox) pwBox.hidden = !(securityState && securityState.passwordSet);
     var hint = approvalEl.querySelector('.dshgu-approval-hint');
     if (hint) {
-      var mode = ui.serverState && ui.serverState.security ? ui.serverState.security.mode : 'on';
-      hint.textContent =
+      var mode = securityState ? securityState.mode : 'on';
+      var base =
         mode === 'auto'
           ? '自动检测档：动作前 1 秒内没有点过鼠标，所以需要你确认。'
           : '你开启了安全审批，这类改动需要你点一次「允许」。';
+      if (securityState && securityState.passwordSet) base += ' 已设审批密码：密码不对不会放行。';
+      hint.textContent = base;
     }
     // 一条一个 id：按钮回调里重新读当前第一条，避免闭包拿到旧 id
     approvalEl.dataset.id = first.id;
@@ -1504,17 +1512,32 @@
 
   async function answerApproval(id, allow) {
     if (!id || approvalBusy) return;
+    var input = approvalEl ? approvalEl.querySelector('.dshgu-approval-input') : null;
+    var password = allow === true && input ? input.value : '';
     approvalBusy = true;
     if (approvalEl) approvalEl.classList.add('dshgu-approval-busy');
     try {
-      var result = await postAction('approve', { id: id, allow: allow === true });
+      var result = await postAction('approve', { id: id, allow: allow === true, password: password });
       if (allow !== true) toast('已拒绝这次更改');
       else if (result && result.approved) toast('已允许：' + ((result.approval && result.approval.label) || '更改已执行'));
       ui.pendingApproval = null;
+      if (input) input.value = '';
       adoptActionResult(result);
     } catch (error) {
+      var message = error && error.message ? error.message : String(error);
+      if (error && error.code === 'grid-ui/bad-password') {
+        // 密码错了：请求还在 Host 里，卡片留着让用户重试，别把弹窗关掉
+        toast(message);
+        if (input) {
+          input.value = '';
+          input.focus();
+        }
+        if (approvalEl) approvalEl.classList.remove('dshgu-approval-busy');
+        approvalBusy = false;
+        return;
+      }
       ui.pendingApproval = null;
-      toast(error && error.message ? error.message : String(error));
+      toast(message);
     } finally {
       approvalBusy = false;
       if (approvalEl) approvalEl.classList.remove('dshgu-approval-busy');
@@ -1563,6 +1586,7 @@
       if (mark) mark.textContent = key === mode ? '●' : '○';
     }
     renderDevices();
+    renderPassword();
   }
 
   /** 当前 security 快照（档位 / 设备 / 助手状态） */
@@ -1695,6 +1719,114 @@
     }
   }
 
+  /**
+   * 「审批密码」（v0.9.2）：设了密码之后，点「允许」必须同时输入密码；
+   * 改密码 / 关密码都要原密码；忘了密码只能拿「信任的鼠标」点 10 次解锁。
+   */
+  function renderPassword() {
+    if (!settingsEl) return;
+    var box = settingsEl.querySelector('#dshgu-password');
+    if (!box) return;
+    if (box.contains(document.activeElement) && document.activeElement !== document.body) return;
+    var security = currentSecurity();
+    if (!security) return;
+    var set = Boolean(security.passwordSet);
+    var clicks = Number(security.recoveryClicks || 0);
+    var need = Number(security.recoveryNeed || 10);
+    var html = '';
+
+    if (!set) {
+      html += '<div class="dshgu-settings-hint">没设密码：点「允许」就放行。</div>';
+      html += '<input type="password" class="dshgu-pw-input" id="dshgu-pw-new" autocomplete="off" placeholder="设置审批密码（任意字符）" />';
+      html += '<button type="button" class="dshgu-device-start" id="dshgu-pw-enable">启用密码</button>';
+    } else {
+      html += '<div class="dshgu-settings-hint dshgu-settings-warn">已启用：审批放行、修改、关闭都需要密码。</div>';
+      html += '<input type="password" class="dshgu-pw-input" id="dshgu-pw-cur" autocomplete="off" placeholder="原密码" />';
+      html += '<input type="password" class="dshgu-pw-input" id="dshgu-pw-next" autocomplete="off" placeholder="新密码（修改时填）" />';
+      html += '<button type="button" class="dshgu-device-start" id="dshgu-pw-change">修改密码</button>';
+      html += '<button type="button" class="dshgu-device-start" id="dshgu-pw-clear">关闭密码（需原密码）</button>';
+      var deviceCount = Array.isArray(security.trusted) ? security.trusted.length : 0;
+      html +=
+        '<button type="button" class="dshgu-device-start dshgu-device-forgot" id="dshgu-pw-forgot">忘记密码？用信任的鼠标点 ' +
+        need +
+        ' 次（' +
+        clicks +
+        '/' +
+        need +
+        '）</button>';
+      if (deviceCount === 0) {
+        html += '<div class="dshgu-settings-hint dshgu-settings-warn">忘了密码要先在上面选一只「信任的鼠标」，脚本模拟的点击不算。</div>';
+      }
+    }
+
+    if (box.__sig === html) return;
+    box.__sig = html;
+    box.innerHTML = html;
+
+    var enable = box.querySelector('#dshgu-pw-enable');
+    if (enable) {
+      enable.addEventListener('click', function () {
+        void submitPassword('set', '');
+      });
+    }
+    var change = box.querySelector('#dshgu-pw-change');
+    if (change) {
+      change.addEventListener('click', function () {
+        void submitPassword('set', 'current');
+      });
+    }
+    var clear = box.querySelector('#dshgu-pw-clear');
+    if (clear) {
+      clear.addEventListener('click', function () {
+        void submitPassword('clear', 'current');
+      });
+    }
+    var forgot = box.querySelector('#dshgu-pw-forgot');
+    if (forgot) {
+      forgot.addEventListener('click', function () {
+        void recoveryClick();
+      });
+    }
+  }
+
+  async function submitPassword(kind, mode) {
+    var box = settingsEl ? settingsEl.querySelector('#dshgu-password') : null;
+    var cur = box && box.querySelector('#dshgu-pw-cur');
+    var next = box && box.querySelector('#dshgu-pw-new') || (box && box.querySelector('#dshgu-pw-next'));
+    var password = next ? next.value : '';
+    var current = mode === 'current' && cur ? cur.value : '';
+    try {
+      if (kind === 'clear') {
+        var cleared = await postAction('clear_password', { current: current });
+        adoptActionResult(cleared);
+        toast('审批密码已关闭');
+      } else {
+        if (!password) {
+          toast('密码不能为空');
+          return;
+        }
+        var saved = await postAction('set_password', { current: current, password: password });
+        adoptActionResult(saved);
+        toast(mode === 'current' ? '审批密码已修改' : '审批密码已启用');
+      }
+      syncSettings();
+    } catch (error) {
+      toast(error && error.message ? error.message : String(error));
+    }
+  }
+
+  async function recoveryClick() {
+    try {
+      var result = await postAction('recovery_click', {});
+      adoptActionResult(result);
+      if (result && result.cleared) toast('密码已清除（信任鼠标点满 ' + (result.need || 10) + ' 次）');
+      else if (result) toast('恢复进度 ' + result.clicks + '/' + (result.need || 10));
+      syncSettings();
+    } catch (error) {
+      toast(error && error.message ? error.message : String(error));
+    }
+  }
+
   function escapeText(value) {
     return String(value === undefined || value === null ? '' : value)
       .replace(/&/g, '&amp;')
@@ -1731,6 +1863,7 @@
         '</button>';
     }
     html += '<div class="dshgu-settings-sect">信任的鼠标</div><div id="dshgu-devices"></div>';
+    html += '<div class="dshgu-settings-sect">审批密码</div><div id="dshgu-password"></div>';
     html += '<div class="dshgu-settings-foot">改动立刻保存（存进画布数据，重启 DSH 后仍然是这个档位）。</div>';
     settingsEl.innerHTML = html;
     (rootEl || document.body).appendChild(settingsEl);

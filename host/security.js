@@ -1,3 +1,5 @@
+import { hashPassword, newSalt, verifyPassword } from './pw.js';
+
 /**
  * 安全审批（v0.8.0）
  *
@@ -35,6 +37,9 @@ export const GUARDED_ACTIONS = ['set_model', 'set_thinking_level', 'set_permissi
 
 /** 自动检测档的有效窗口：动作前 1 秒内的点击算数 */
 export const GESTURE_WINDOW_MS = 1000;
+
+/** v0.9.2：「忘记密码」需要用信任鼠标点几下才允许清除密码 */
+export const RECOVERY_CLICKS = 10;
 
 /** 容差：浏览器时钟比 Host 略快时不要误判成「未来」 */
 export const GESTURE_SKEW_MS = 2000;
@@ -96,6 +101,11 @@ export class SecurityGuard {
   #mode;
   #pending = new Map();
   #now;
+  // v0.9.2 审批密码：只存加盐散列，明文不落内存以外的任何地方
+  #passwordSalt = '';
+  #passwordHash = '';
+  // 「忘记密码」的恢复计数：只认被信任鼠标的真实点击
+  #recoveryClicks = 0;
 
   /**
    * @param {string} mode off | auto | on
@@ -108,6 +118,76 @@ export class SecurityGuard {
 
   get mode() {
     return this.#mode;
+  }
+
+  /** 是否设了审批密码 */
+  get passwordSet() {
+    return this.#passwordHash !== '';
+  }
+
+  /** 「忘记密码」恢复进度 */
+  get recoveryClicks() {
+    return this.#recoveryClicks;
+  }
+
+  /**
+   * 设置 / 替换密码。传空字符串等于清除。
+   * @param {string} password
+   * @param {string} [salt] 复用时传旧盐，否则自动生成
+   */
+  setPassword(password, salt) {
+    if (typeof password !== 'string' || password === '') {
+      this.clearPassword();
+      return false;
+    }
+    this.#passwordSalt = typeof salt === 'string' && salt !== '' ? salt : newSalt();
+    this.#passwordHash = hashPassword(password, this.#passwordSalt);
+    this.#recoveryClicks = 0;
+    return true;
+  }
+
+  /** 直接从磁盘恢复散列（不重新计算） */
+  restorePassword(salt, hash) {
+    this.#passwordSalt = typeof salt === 'string' ? salt : '';
+    this.#passwordHash = typeof hash === 'string' ? hash : '';
+    this.#recoveryClicks = 0;
+  }
+
+  clearPassword() {
+    this.#passwordSalt = '';
+    this.#passwordHash = '';
+    this.#recoveryClicks = 0;
+  }
+
+  get passwordRecord() {
+    return { salt: this.#passwordSalt, hash: this.#passwordHash };
+  }
+
+  /** 密码是否正确；没设密码时恒为 true */
+  checkPassword(password) {
+    if (!this.passwordSet) return true;
+    return verifyPassword(password, this.#passwordSalt, this.#passwordHash);
+  }
+
+  /** 把 take() 拿走的条目放回去（密码校验失败时用） */
+  restore(entry) {
+    if (!entry || !entry.id) return false;
+    this.#pending.set(entry.id, entry);
+    return true;
+  }
+
+  /**
+   * 记一次「忘记密码」的点击。调用方必须已经确认这是信任鼠标的真实硬件点击，
+   * 满 RECOVERY_CLICKS 次就自动清除密码。
+   * @returns {{ clicks: number, need: number, cleared: boolean }}
+   */
+  noteRecoveryClick() {
+    this.#recoveryClicks += 1;
+    if (this.#recoveryClicks >= RECOVERY_CLICKS) {
+      this.clearPassword();
+      return { clicks: RECOVERY_CLICKS, need: RECOVERY_CLICKS, cleared: true };
+    }
+    return { clicks: this.#recoveryClicks, need: RECOVERY_CLICKS, cleared: false };
   }
 
   setMode(mode) {
