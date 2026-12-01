@@ -623,6 +623,24 @@ async function dispatchAction(ctx, runtime, body) {
       return { ok: true, mode, persisted: false };
     }
 
+    case 'create_guides': {
+      const { GUIDE_PAGES } = await import('./guides.js');
+      const made = [];
+      for (const guide of GUIDE_PAGES) {
+        const index = runtime.registry.addPage(guide.name);
+        runtime.registry.upsert({
+          id: 'guide_' + index,
+          kind: 'window',
+          page: index,
+          rect: { x1: 6, y1: 5, x2: 194, y2: 195 },
+          html: guide.html,
+          title: guide.name
+        });
+        made.push(guide.name);
+      }
+      return { ok: true, created: made, state: await buildState(ctx, runtime) };
+    }
+
     case 'set_security_mode': {
       const guard = runtime.security;
       if (!guard) throw new ActionError('当前没有启用安全审批', 'grid-ui/no-security');
