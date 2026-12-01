@@ -1716,6 +1716,7 @@
       if (mark) mark.textContent = key === mode ? '●' : '○';
     }
     renderDevices();
+    renderActions();
     renderPassword();
   }
 
@@ -1729,6 +1730,61 @@
    * 「信任的鼠标」（v0.9.1）：一个「启动鼠标助手」按钮 + 一个下拉菜单选信任的鼠标。
    * 助手没跑起来时只给按钮和原因，不抛一堆空列表让用户猜。
    */
+  /** 设置面板里的功能入口：把 1.0 的新能力都做成按钮 */
+  function renderActions() {
+    var box = document.getElementById('dshgu-actions');
+    if (!box) return;
+    box.textContent = '';
+    var immersiveOnNow = Boolean(document.fullscreenElement);
+    var items = [
+      {
+        label: immersiveOnNow ? '退出沉浸模式' : '进入沉浸模式',
+        hint: '整窗全屏、任务栏隐藏，Esc 退出（Ctrl+Shift+M）',
+        run: function () { toggleImmersive(); syncSettings(); }
+      },
+      {
+        label: ballHiddenEdge ? '取出悬浮球' : '把悬浮球收进屏幕边缘',
+        hint: '只留一条 6px 细边，鼠标碰到边缘再滑出来（Ctrl+Shift+H）',
+        run: function () { toggleBallHidden(); syncSettings(); }
+      },
+      {
+        label: '在新窗口打开当前页（' + (ui.page + 1) + '）',
+        hint: '只读视图，可以把不同画布并排摆到两块屏幕上',
+        run: function () { postAction('open_view', { page: ui.page + 1 }); }
+      },
+      {
+        label: '生成新手引导页',
+        hint: '在画布末尾追加三页教程：开始 / Vibe Coding / Computer Use',
+        run: async function () {
+          try {
+            var result = await postAction('create_guides', {});
+            adoptActionResult(result);
+            toast('已生成三页新手引导，用 ▲▼ 翻页查看');
+          } catch (error) {
+            toast(error && error.message ? error.message : String(error));
+          }
+        }
+      }
+    ];
+    items.forEach(function (item) {
+      var btn = el('button', 'dshgu-settings-action');
+      var mark = el('span', 'dshgu-settings-action-mark');
+      mark.textContent = item.label;
+      var hint = el('span', 'dshgu-settings-action-hint');
+      hint.textContent = item.hint;
+      btn.appendChild(mark);
+      btn.appendChild(hint);
+      btn.addEventListener('click', function () {
+        try {
+          item.run();
+        } catch (error) {
+          toast(error && error.message ? error.message : String(error));
+        }
+      });
+      box.appendChild(btn);
+    });
+  }
+
   function renderDevices() {
     if (!settingsEl) return;
     var box = settingsEl.querySelector('#dshgu-devices');
@@ -2007,6 +2063,7 @@
         '</button>';
     }
     html += '<div class="dshgu-settings-sect">信任的鼠标</div><div id="dshgu-devices"></div>';
+    html += '<div class="dshgu-settings-sect">功能入口</div><div id="dshgu-actions"></div>';
     html += '<div class="dshgu-settings-sect">审批密码</div><div id="dshgu-password"></div>';
     html += '<div class="dshgu-settings-foot">改动立刻保存（存进画布数据，重启 DSH 后仍然是这个档位）。</div>';
     settingsEl.innerHTML = html;
