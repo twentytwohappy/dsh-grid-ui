@@ -294,49 +294,115 @@
     return hotzoneEl;
   }
 
+  var ballPeekEdge = null;   // 当前收起贴的是哪条边
+  var ballStash = null;      // 收起前的 left/top，展开时原样还原
+  var replantTimer = null;   // 展开后如果用户走开，延时重新收起
+  var REPLANT_DELAY = 1400;
+
+  function cancelReplant() {
+    if (replantTimer) {
+      clearTimeout(replantTimer);
+      replantTimer = null;
+    }
+  }
+
+  function scheduleReplant() {
+    cancelReplant();
+    if (!ballPeekEdge) return;
+    replantTimer = setTimeout(function () {
+      replantTimer = null;
+      if (!ballPeekEdge) return;
+      if (ballEl && ballEl.matches && ballEl.matches(':hover')) return;
+      if (hotzoneEl && hotzoneEl.matches && hotzoneEl.matches(':hover')) return;
+      hideBallAt(ballPeekEdge);
+    }, REPLANT_DELAY);
+  }
+
   function hideBallAt(edge) {
     if (!ballEl) return;
-    var rect = ballEl.getBoundingClientRect();
+    cancelReplant();
+    // 只在“从展开态收起”时记录原位，重复收起不要覆盖，否则会记成屏幕外的坐标
+    if (!ballPeekEdge) {
+      ballStash = { left: ballEl.style.left, top: ballEl.style.top };
+    }
+    var w = ballEl.offsetWidth || 44;
+    var h = ballEl.offsetHeight || 44;
+    var peek = EDGE_PEEK;
     var zone = ensureHotzone();
+    ballPeekEdge = edge;
     ballHiddenEdge = edge;
     ballEl.classList.add('dshgu-ball-hidden');
     if (ballEl.setAttribute) ballEl.setAttribute('data-edge', edge);
     if (zone.setAttribute) zone.setAttribute('data-edge', edge);
+
+    var left = parseFloat(ballEl.style.left);
+    var top = parseFloat(ballEl.style.top);
+    if (isNaN(left)) left = window.innerWidth - w - 18;
+    if (isNaN(top)) top = 52;
+
+    // 收起的位置：只留 peek 像素露在屏幕里
+    var hiddenLeft = left;
+    var hiddenTop = top;
+    if (edge === 'left') hiddenLeft = -(w - peek);
+    else if (edge === 'right') hiddenLeft = window.innerWidth - peek;
+    else if (edge === 'top') hiddenTop = -(h - peek);
+    else hiddenTop = window.innerHeight - peek;
+
+    ballEl.style.transform = '';
+    ballEl.style.left = hiddenLeft + 'px';
+    ballEl.style.top = hiddenTop + 'px';
+    ballEl.style.right = 'auto';
+    ballEl.style.bottom = 'auto';
+
+    // 热区贴着同一条边，鼠标碰到就把球拉出来
     zone.style.display = 'block';
     if (edge === 'left' || edge === 'right') {
-      var top = Math.max(0, rect.top);
-      var height = Math.min(rect.height, window.innerHeight - top);
-      zone.style.top = top + 'px';
-      zone.style.height = height + 'px';
-      zone.style.width = EDGE_PEEK + 'px';
-      zone.style.left = edge === 'left' ? '0px' : (window.innerWidth - EDGE_PEEK) + 'px';
-      ballEl.style.transform = edge === 'left'
-        ? 'translateX(' + (-(rect.width - EDGE_PEEK)) + 'px)'
-        : 'translateX(' + (rect.width - EDGE_PEEK) + 'px)';
+      var zoneTop = Math.max(0, Math.min(top, window.innerHeight - h));
+      zone.style.top = zoneTop + 'px';
+      zone.style.height = h + 'px';
+      zone.style.width = Math.max(6, peek + 2) + 'px';
+      zone.style.left = edge === 'left' ? '0px' : (window.innerWidth - Math.max(6, peek + 2)) + 'px';
     } else {
-      var left = Math.max(0, rect.left);
-      var width = Math.min(rect.width, window.innerWidth - left);
-      zone.style.left = left + 'px';
-      zone.style.width = width + 'px';
-      zone.style.height = EDGE_PEEK + 'px';
-      zone.style.top = edge === 'top' ? '0px' : (window.innerHeight - EDGE_PEEK) + 'px';
-      ballEl.style.transform = edge === 'top'
-        ? 'translateY(' + (-(rect.height - EDGE_PEEK)) + 'px)'
-        : 'translateY(' + (rect.height - EDGE_PEEK) + 'px)';
+      var zoneLeft = Math.max(0, Math.min(left, window.innerWidth - w));
+      zone.style.left = zoneLeft + 'px';
+      zone.style.width = w + 'px';
+      zone.style.height = Math.max(6, peek + 2) + 'px';
+      zone.style.top = edge === 'top' ? '0px' : (window.innerHeight - Math.max(6, peek + 2)) + 'px';
+    }
+
+    // 球自己也要能感知鼠标离开（热区只覆盖边缘一条）
+    if (!ballEl.__dshguPeekWired) {
+      ballEl.__dshguPeekWired = true;
+      ballEl.addEventListener('pointerenter', cancelReplant);
+      ballEl.addEventListener('pointerleave', scheduleReplant);
+    }
+    if (!zone.__dshguPeekWired) {
+      zone.__dshguPeekWired = true;
+      zone.addEventListener('pointerleave', scheduleReplant);
     }
   }
 
   function showBall() {
+    cancelReplant();
+    var wasPinned = Boolean(ballPeekEdge);
+    var restore = ballStash;
     ballHiddenEdge = null;
+    ballPeekEdge = null;
+    ballStash = null;
     if (ballEl) {
       ballEl.classList.remove('dshgu-ball-hidden');
       ballEl.style.transform = '';
       if (ballEl.removeAttribute) ballEl.removeAttribute('data-edge');
+      if (restore && (restore.left || restore.top)) {
+        if (restore.left) ballEl.style.left = restore.left;
+        if (restore.top) ballEl.style.top = restore.top;
+      }
     }
     if (hotzoneEl) {
       hotzoneEl.style.display = 'none';
       if (hotzoneEl.removeAttribute) hotzoneEl.removeAttribute('data-edge');
     }
+    return wasPinned;
   }
 
   function toggleBallHidden() {
@@ -2181,17 +2247,43 @@
     }
 
     if (action === 'open_view') {
-      // 多窗口：浏览器里新开一个只显示指定画布页的窗口（桌面版由 Host 决定是否弹系统浏览器）
+      // 多窗口：先试真正的系统级新窗口，被拦就退回画中画窗口
       var pageIndex = payload && typeof payload.page === 'number' ? payload.page : (ui.page + 1);
       var url = window.location.origin + BASE + '/view?page=' + pageIndex;
+      var opened = null;
       try {
-        var opened = window.open(url, '_blank', 'width=1100,height=760');
-        if (!opened) toast('浏览器拦下了新窗口，已把链接复制到剪贴板：' + url);
+        opened = window.open(url, '_blank', 'popup,width=1100,height=760');
       } catch (error) {
-        toast('打开新窗口失败：' + (error && error.message ? error.message : String(error)));
+        opened = null;
       }
-      try { if (navigator.clipboard) navigator.clipboard.writeText(url); } catch (error) { /* ignore */ }
-      return { ok: true, url: url };
+      if (opened && !opened.closed) {
+        toast('已在新窗口打开第 ' + (pageIndex + 1) + ' 页');
+        return { ok: true, url: url, mode: 'window' };
+      }
+      // DSH 桌面版会把 window.open 交给系统浏览器并 deny，此时退回画中画窗口
+      var pip = window.documentPictureInPicture;
+      if (pip && typeof pip.requestWindow === 'function') {
+        try {
+          var pipWindow = await pip.requestWindow({ width: 1100, height: 760 });
+          var frame = pipWindow.document.createElement('iframe');
+          frame.setAttribute('src', url);
+          frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:#0b0b0d';
+          pipWindow.document.body.style.margin = '0';
+          pipWindow.document.body.style.background = '#0b0b0d';
+          pipWindow.document.body.appendChild(frame);
+          toast('已用画中画窗口打开第 ' + (pageIndex + 1) + ' 页（桌面版开不了系统级新窗口）');
+          return { ok: true, url: url, mode: 'pip' };
+        } catch (error) {
+          /* 落到下面复制链接 */
+        }
+      }
+      try {
+        if (navigator.clipboard) navigator.clipboard.writeText(url);
+      } catch (error) {
+        /* ignore */
+      }
+      toast('这个环境开不了新窗口，链接已复制到剪贴板：' + url);
+      return { ok: true, url: url, mode: 'clipboard' };
     }
 
     if (action === 'page_goto') {

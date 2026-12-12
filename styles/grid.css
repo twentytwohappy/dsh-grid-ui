@@ -609,6 +609,11 @@ body.dshgu-custom-mode > *:not(.dshgu-root) {
   top: 50%;
   transform: translateY(-50%);
   width: 300px;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 32px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 16px 16px 12px;
   box-sizing: border-box;
   background: #111113;
@@ -821,7 +826,7 @@ body.dshgu-custom-mode > *:not(.dshgu-root) {
    �������أ����ϵ���Ļ��Ե���ֺ�����һ��ϸ�ߣ����������Ե�ٻ�����
    ========================================================================== */
 .dshgu-ball-hidden {
-  transition: transform 0.18s ease;
+  transition: left 0.18s ease, top 0.18s ease;
   opacity: 0.92;
 }
 .dshgu-ball-hidden:hover {
