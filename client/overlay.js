@@ -288,8 +288,19 @@
   function ensureHotzone() {
     if (hotzoneEl && hotzoneEl.parentNode) return hotzoneEl;
     hotzoneEl = el('div', 'dshgu-hotzone');
-    hotzoneEl.addEventListener('pointerenter', function () { showBall({ keepPinned: true }); });
-    hotzoneEl.addEventListener('pointerdown', function () { showBall({ keepPinned: true }); });
+    hotzoneEl.addEventListener('pointerenter', function () {
+      if (Date.now() - lastHideAt < 800) return;   // 刚收回，指针还压在边缘上，别马上又弹出来
+      showBall({ keepPinned: true });
+    });
+    hotzoneEl.addEventListener('pointerdown', function () {
+      if (Date.now() - lastHideAt < 800) return;
+      showBall({ keepPinned: true });
+    });
+    hotzoneEl.addEventListener('pointermove', function () {
+      if (ballHiddenEdge === null) return;
+      if (Date.now() - lastHideAt < 800) return;
+      showBall({ keepPinned: true });
+    });
     (rootEl || document.body).appendChild(hotzoneEl);
     return hotzoneEl;
   }
@@ -299,6 +310,7 @@
   var ballStash = null;      // 收起前的 left/top，展开时原样还原
   var replantTimer = null;   // 展开后如果用户走开，延时重新收起
   var REPLANT_DELAY = 1400;
+  var lastHideAt = 0;        // 最近一次自动收起的时间，热区展开前要过冷却
 
   function cancelReplant() {
     if (replantTimer) {
@@ -322,6 +334,7 @@
   function hideBallAt(edge) {
     if (!ballEl) return;
     cancelReplant();
+    lastHideAt = Date.now();
     // 只在“从展开态收起”时记录原位，重复收起不要覆盖，否则会记成屏幕外的坐标
     if (!ballPeekEdge) {
       ballStash = { left: ballEl.style.left, top: ballEl.style.top };
@@ -397,7 +410,9 @@
       ballEl.classList.remove('dshgu-ball-hidden');
       ballEl.style.transform = '';
       if (ballEl.removeAttribute) ballEl.removeAttribute('data-edge');
-      if (restore && (restore.left || restore.top)) {
+      if (keepPinned && ballPinnedEdge) {
+        reanchorBall(ballPinnedEdge);
+      } else if (restore && (restore.left || restore.top)) {
         if (restore.left) ballEl.style.left = restore.left;
         if (restore.top) ballEl.style.top = restore.top;
       }
@@ -408,6 +423,29 @@
     }
     if (keepPinned) scheduleReplant();
     return wasPinned;
+  }
+
+  /** 模式切换/尺寸变化后，让球按当前尺寸重新贴到原来那条边（蓝球和绿胶囊宽高不一样） */
+  function reanchorBall(edge) {
+    if (!ballEl) return;
+    var w = ballEl.offsetWidth || 44;
+    var h = ballEl.offsetHeight || 44;
+    var left = parseFloat(ballEl.style.left);
+    var top = parseFloat(ballEl.style.top);
+    if (!isFinite(left)) left = window.innerWidth - w - BALL_MARGIN;
+    if (!isFinite(top)) top = BALL_MARGIN + 40;
+    if (edge === 'left') left = 0;
+    else if (edge === 'right') left = window.innerWidth - w;
+    else if (edge === 'top') top = 0;
+    else if (edge === 'bottom') top = window.innerHeight - h;
+    left = Math.min(Math.max(0, left), Math.max(0, window.innerWidth - w));
+    top = Math.min(Math.max(0, top), Math.max(0, window.innerHeight - h));
+    ballEl.style.left = left + 'px';
+    ballEl.style.top = top + 'px';
+    ballEl.style.right = 'auto';
+    ballEl.style.bottom = 'auto';
+    ballEl.style.transform = '';
+    ballStash = { left: left + 'px', top: top + 'px' };
   }
 
   function toggleBallHidden() {
@@ -547,6 +585,17 @@
 
     ballEl.addEventListener('pointerup', endDrag);
     ballEl.addEventListener('pointercancel', endDrag);
+
+    // 鼠标在任意位置移动时兜底检查：贴边且鼠标不在球上 → 安排收回
+    window.addEventListener('pointermove', function (event) {
+      if (!ballPinnedEdge || !ballEl || ballHiddenEdge) return;
+      var target = event.target;
+      if (target && ballEl.contains && ballEl.contains(target)) {
+        cancelReplant();
+        return;
+      }
+      if (!replantTimer) scheduleReplant();
+    }, true);
 
     // 视口变化（窗口缩放/分栏）时把球拉回可见区域
     window.addEventListener('resize', function () {
@@ -752,6 +801,14 @@
     document.body.classList.toggle('dshgu-custom-mode', ui.custom);
     if (!ui.custom) closePanel(false);
     if (ui.custom) pollNow();
+    // 蓝球和绿胶囊的宽高不一样，切换模式后要把球按新尺寸重新贴回原来那条边
+    if (ballEl) {
+      var pinned = ballPinnedEdge || ballHiddenEdge;
+      if (pinned) {
+        reanchorBall(pinned);
+        if (ballHiddenEdge) hideBallAt(pinned);
+      }
+    }
   }
 
   /** 需求 3.6 / 验收 7：任何情况下强制回到原版界面 */
@@ -2600,6 +2657,8 @@
   function ensureBallVisible() {
     try {
       if (!ballEl || !ballEl.isConnected) return;
+      // 贴边收起时球本来就在屏幕外，不能把“不可见”当成跑丢了
+      if (ballHiddenEdge || ballPinnedEdge) return;
       var rect = ballEl.getBoundingClientRect();
       var out =
         rect.width === 0 ||
