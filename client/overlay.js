@@ -288,13 +288,14 @@
   function ensureHotzone() {
     if (hotzoneEl && hotzoneEl.parentNode) return hotzoneEl;
     hotzoneEl = el('div', 'dshgu-hotzone');
-    hotzoneEl.addEventListener('pointerenter', function () { showBall(); });
-    hotzoneEl.addEventListener('pointerdown', function () { showBall(); });
+    hotzoneEl.addEventListener('pointerenter', function () { showBall({ keepPinned: true }); });
+    hotzoneEl.addEventListener('pointerdown', function () { showBall({ keepPinned: true }); });
     (rootEl || document.body).appendChild(hotzoneEl);
     return hotzoneEl;
   }
 
-  var ballPeekEdge = null;   // 当前收起贴的是哪条边
+  var ballPeekEdge = null;   // 当前是否处于收起状态（收起时是哪条边）
+  var ballPinnedEdge = null; // 球被“钉”在哪条边上；展开后仍保留，走开时据此重新收起
   var ballStash = null;      // 收起前的 left/top，展开时原样还原
   var replantTimer = null;   // 展开后如果用户走开，延时重新收起
   var REPLANT_DELAY = 1400;
@@ -308,13 +309,13 @@
 
   function scheduleReplant() {
     cancelReplant();
-    if (!ballPeekEdge) return;
+    if (!ballPinnedEdge) return;
     replantTimer = setTimeout(function () {
       replantTimer = null;
-      if (!ballPeekEdge) return;
+      if (!ballPinnedEdge) return;
       if (ballEl && ballEl.matches && ballEl.matches(':hover')) return;
       if (hotzoneEl && hotzoneEl.matches && hotzoneEl.matches(':hover')) return;
-      hideBallAt(ballPeekEdge);
+      hideBallAt(ballPinnedEdge);
     }, REPLANT_DELAY);
   }
 
@@ -330,6 +331,7 @@
     var peek = EDGE_PEEK;
     var zone = ensureHotzone();
     ballPeekEdge = edge;
+    ballPinnedEdge = edge;
     ballHiddenEdge = edge;
     ballEl.classList.add('dshgu-ball-hidden');
     if (ballEl.setAttribute) ballEl.setAttribute('data-edge', edge);
@@ -382,13 +384,15 @@
     }
   }
 
-  function showBall() {
+  function showBall(options) {
     cancelReplant();
-    var wasPinned = Boolean(ballPeekEdge);
+    var keepPinned = Boolean(options && options.keepPinned);
+    var wasPinned = Boolean(ballPeekEdge || ballPinnedEdge);
     var restore = ballStash;
     ballHiddenEdge = null;
     ballPeekEdge = null;
     ballStash = null;
+    if (!keepPinned) ballPinnedEdge = null;
     if (ballEl) {
       ballEl.classList.remove('dshgu-ball-hidden');
       ballEl.style.transform = '';
@@ -402,6 +406,7 @@
       hotzoneEl.style.display = 'none';
       if (hotzoneEl.removeAttribute) hotzoneEl.removeAttribute('data-edge');
     }
+    if (keepPinned) scheduleReplant();
     return wasPinned;
   }
 
