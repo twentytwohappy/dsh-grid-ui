@@ -7,7 +7,7 @@
 
 让 DSH 的界面变成一块可以任意捏的液态画布：AI 通过工具在 **200 × 200 逻辑网格**上开窗、翻页、弹面板，窗口里可以是任意 HTML，也可以直接嵌一个网址；页面里的 JS 又能反过来驱动 DSH——切模型、调思考强度、改权限、发消息（还能带截图当附件）。
 
-- 当前版本：1.0.2-preview
+- 当前版本：1.0.0
 - 形态：**Host 半插件 + 注入式浏览器 overlay**（不需要 Client 插件包，不需要重启应用即可刷新 overlay）
 - 依赖服务：`webServer`、`tools`
 - 运行环境：DSH Desktop 推荐（截图 / cookie 共享需要 Electron 主进程，见第 7 节）
@@ -664,6 +664,19 @@ dsh-grid-ui/
 
 ## 17. 变更记录
 
+### v1.0.0（正式版）
+
+1.0 的正式版本，内容 = 1.0.0-preview.1 → 1.0.1-preview → 1.0.2-preview 的全部功能与修复，外加这一轮贴边收起的收尾修复。
+
+- **悬浮球贴边**：拖到屏幕边缘松手 → 收起只留 6px 细边；鼠标碰到边缘滑出，**离开 1.4 秒后自动缩回**（全局 pointermove 兜底 + 800ms 冷却防抖，不再依赖 pointerleave）；蓝球 ↔ 绿胶囊切换后按新尺寸重新贴回原边；`ensureBallVisible()` 不再把「贴边收起」误判成「球跑丢了」。
+- **沉浸模式**：全屏铺满，Esc 退出（置底需要 Electron 主进程，未做）。
+- **设置面板**：安全审批三档 + 审批密码 + 信任的鼠标（Raw Input / LL hook 区分注入点击）+ 功能入口按钮；小窗口下设置面板可滚动，不再被裁。
+- **教程画布**：`presets/tutorial-canvas.json` 三页新手引导（开始 / Vibe Coding / Computer Use），`node scripts/export-tutorial-preset.mjs --install` 一键写入。
+- **单窗口/页面内能力**：200×200 网格、任意 HTML 窗口、网址窗口（外链就地跳转 + 回起始页）、按钮 → 全屏面板、多页画布、截图当附件、cookie 共享、`dsh.http`、`dsh.getFeed` 输出监看、本地文件引用 `/dsh-grid-ui/file`。
+- ⚠️ **多窗口（系统级独立窗口）还没做好**：桌面版 `window.open` 被 DSH 拦截，目前只能退回 Document Picture-in-Picture 画中画浮窗；真正的任务栏独立窗口需要 `DSH_DESKTOP_ISOLATED_HOST=0` 才能用 `BrowserWindow`，尚未实现。详见「v1.0.0-preview.1」一节第 3 条。
+- 已知限制：截图 / cookie 共享在隔离 Host 下不可用（`Cannot find module 'electron'`），需以 `DSH_DESKTOP_ISOLATED_HOST=0` 启动 DSH。
+
+
 ### v1.0.2
 
 - **贴边隐藏修好了两种状态**：收起改用绝对定位把球挪出屏幕（只留 6px），不再用 `transform` —— 之前 `transform` 和 `getBoundingClientRect()` 互相打架，会出现「半个球在边上、半个球露着」的两种样子。
@@ -677,7 +690,7 @@ dsh-grid-ui/
 悬浮球 ⚙ 打开设置，新增一节按钮，1.0 的能力全都能点出来：
 - 进入 / 退出沉浸模式（全屏，任务栏隐藏）
 - 把悬浮球收进屏幕边缘 / 取出来
-- 在新窗口打开当前画布页（只读视图）
+- 在新窗口打开当前画布页（只读视图）—— **多窗口还没做好**，桌面版目前会退回画中画浮窗，详见 v1.0.0 小节第 3 条
 - 生成新手引导页（画布末尾追加三页教程）
 
 （本地文件引用是给页面代码用的，没有做成按钮。）
@@ -698,11 +711,17 @@ dsh-grid-ui/
 
 > 说明：让窗口「置底」需要 Electron 主进程能力，而当前 DSH NEXT 以隔离 Host 运行插件（<code>Cannot find module 'electron'</code>），所以这里只做到全屏铺满，不做置底。
 
-**3）多窗口 / 独立画布视图**
-三种办法同时可用：
-- 悬浮球的画布页本身就支持多页，一个画布可以摊开 20 页；
-- <code>dsh.openWindow(page)</code> 会新开一个只显示第 page 页的**只读视图窗口**（<code>/dsh-grid-ui/view?page=N</code>），可以把不同画布并排扔到两块屏幕上；
-- 也可以直接给地址加 <code>?dshgu_page=N</code>，让任意一个 DSH 窗口定格在第 N 页。
+**3）多窗口 / 独立画布视图（⚠️ 还没做好）**
+
+> **状态：未完成。** 这一项目前只做到「画布多页 + 只读视图 + 画中画浮窗」，**在系统任务栏里开一个真正的独立窗口还没有做好**。
+
+现在实际可用的：
+- 画布本身支持多页，一个画布可以摊开 20 页；
+- <code>dsh.openWindow(page)</code> / 设置面板「在新窗口打开当前页」：先试 <code>window.open</code>，但 DSH 桌面版会把它交给系统浏览器并 deny，所以桌面版里实际会**退回 Document Picture-in-Picture 画中画浮窗**（环境不支持时只是把链接复制到剪贴板）；
+- <code>/dsh-grid-ui/view?page=N</code> 只读视图（浏览器里可直接打开，或自己塞进一个 <code>&lt;iframe&gt;</code>）；
+- 给地址加 <code>?dshgu_page=N</code> 可以让当前 DSH 窗口定格在第 N 页。
+
+**没做好的部分：** 用 Electron 的 <code>BrowserWindow</code> 开一个独立系统窗口（出现在任务栏里、可以并排摆在第二块屏上）。它需要 Electron 主进程能力，而 DSH NEXT 以隔离 Host 运行插件（<code>Cannot find module 'electron'</code>），隔离 Host 下拿不到 <code>BrowserWindow</code>；需要以 <code>DSH_DESKTOP_ISOLATED_HOST=0</code> 启动 DSH 才能接着做。
 
 **4）本地文件引用**
 页面里可以直接用电脑上的文件：
